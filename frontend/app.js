@@ -1,0 +1,1159 @@
+(() => {
+  "use strict";
+
+  // Same-origin by default when served by FastAPI; configurable via window.API_BASE_URL for Vercel/Render
+  const API_BASE =
+    typeof window.API_BASE_URL === "string" && window.API_BASE_URL.trim()
+      ? window.API_BASE_URL.replace(/\/+$/, "")
+      : window.location.protocol === "file:"
+      ? "http://127.0.0.1:8000"
+      : "";
+
+  const DRAFT_STORAGE_KEY = "quizprep_active_session_v1";
+  const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2MB
+
+  // ==================== STATE ====================
+  const state = {
+    exams: [],
+    selectedExamSummary: null,
+    activeSession: null, // { examId, examTitle, mode, questions, answers, remainingSeconds, totalDurationSeconds, shuffle, locked }
+    timerInterval: null,
+    isSubmitting: false,
+    lastResult: null,
+    lastElapsedSeconds: 0,
+    resultFilter: "all",
+    uploadMode: "file", // "file" | "text"
+    selectedFile: null,
+    modalConfirmCallback: null,
+  };
+
+  // ==================== DOM HELPERS (BRule-03: Strict textContent, zero innerHTML) ====================
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearChildren(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function showView(viewId) {
+    ["view-home", "view-config", "view-exam", "view-result"].forEach((id) => {
+      $(id).classList.toggle("hidden", id !== viewId);
+    });
+    $("nav-home-btn").classList.toggle("hidden", viewId === "view-home");
+    $("nav-home-btn").classList.toggle("inline-flex", viewId !== "view-home");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function formatMMSS(totalSeconds) {
+    const sec = Math.max(0, Math.floor(totalSeconds));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function formatDurationWords(totalSeconds) {
+    const sec = Math.max(0, Math.floor(totalSeconds));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m === 0) return `${s} giây`;
+    return `${m} phút ${String(s).padStart(2, "0")} giây`;
+  }
+
+  function renderQuestionBody(container, contentText) {
+    const lines = String(contentText || "").split("\n");
+    const promptLine = lines[0] || "";
+    container.appendChild(
+      el("p", "text-sm sm:text-base font-medium text-slate-900 leading-relaxed break-anywhere", promptLine)
+    );
+    if (lines.length > 1) {
+      const codeBody = lines.slice(1).join("\n");
+      const pre = el(
+        "pre",
+        "mt-2.5 p-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 font-mono text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-anywhere overflow-x-auto"
+      );
+      pre.textContent = codeBody;
+      container.appendChild(pre);
+    }
+  }
+
+  // ==================== DRAFT PERSISTENCE (AC-02.3) ====================
+  function saveDraftToStorage() {
+    if (!state.activeSession) return;
+    try {
+      const payload = {
+        examId: state.activeSession.examId,
+        examTitle: state.activeSession.examTitle,
+        mode: state.activeSession.mode,
+        questions: state.activeSession.questions,
+        answers: state.activeSession.answers,
+        remainingSeconds: state.activeSession.remainingSeconds,
+        totalDurationSeconds: state.activeSession.totalDurationSeconds,
+        shuffle: state.activeSession.shuffle,
+        locked: Boolean(state.activeSession.locked),
+      };
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {
+      // Ignore storage quota errors cleanly
+    }
+  }
+
+  function loadDraftFromStorage() {
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.examId || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+        return null;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearDraftFromStorage() {
+    try {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  function updateHomeDraftBanner() {
+    const draft = loadDraftFromStorage();
+    const banner = $("home-resume-banner");
+    if (!draft) {
+      banner.classList.add("hidden");
+      return;
+    }
+    const answeredCount = Object.values(draft.answers || {}).filter(
+      (arr) => Array.isArray(arr) && arr.length > 0
+    ).length;
+    $("home-resume-text").textContent =
+      `${draft.examTitle} · Đã chọn ${answeredCount}/${draft.questions.length} câu · Còn lại ${formatMMSS(draft.remainingSeconds)}`;
+    banner.classList.remove("hidden");
+  }
+
+  // ==================== API HELPERS ====================
+  async function apiFetch(path, options = {}) {
+    const url = `${API_BASE}${path}`;
+    const response = await fetch(url, options);
+    let data = null;
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      data = await response.json();
+    } else {
+      const text = await response.text();
+      data = { detail: text };
+    }
+    if (!response.ok) {
+      const msg = (data && data.detail) || `Lỗi máy chủ (HTTP ${response.status})`;
+      const err = new Error(msg);
+      err.status = response.status;
+      throw err;
+    }
+    return data;
+  }
+
+  // ==================== HOME VIEW ====================
+  async function loadExams() {
+    $("exams-loading").classList.remove("hidden");
+    $("exams-error").classList.add("hidden");
+    clearChildren($("exams-grid"));
+
+    try {
+      const exams = await apiFetch("/api/exams");
+      state.exams = exams;
+      renderExamsGrid(exams);
+    } catch (err) {
+      $("exams-error-text").textContent = `Không thể tải danh sách bộ đề: ${err.message}`;
+      $("exams-error").classList.remove("hidden");
+    } finally {
+      $("exams-loading").classList.add("hidden");
+    }
+  }
+
+  function renderExamsGrid(exams) {
+    const grid = $("exams-grid");
+    clearChildren(grid);
+
+    if (!exams || exams.length === 0) {
+      grid.appendChild(
+        el(
+          "div",
+          "col-span-full bg-white border border-slate-200 rounded-xl p-6 text-center text-sm text-slate-500",
+          "Chưa có bộ đề nào trong hệ thống. Hãy tải lên đề cương bên dưới."
+        )
+      );
+      return;
+    }
+
+    exams.forEach((exam) => {
+      const card = el(
+        "article",
+        "bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-blue-300 hover:shadow transition flex flex-col justify-between gap-4"
+      );
+
+      const top = el("div", "space-y-2");
+      const badgeRow = el("div", "flex items-center justify-between gap-2");
+      badgeRow.appendChild(
+        el(
+          "span",
+          "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200",
+          `${exam.total_questions} câu hỏi`
+        )
+      );
+      top.appendChild(badgeRow);
+      top.appendChild(el("h3", "text-base font-bold text-slate-900 leading-snug break-anywhere", exam.title));
+      top.appendChild(
+        el(
+          "p",
+          "text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-3 break-anywhere",
+          exam.description || "Bộ đề trắc nghiệm tự động bóc tách từ đề cương."
+        )
+      );
+
+      const btn = el(
+        "button",
+        "w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-blue-600 text-white text-sm font-semibold transition",
+        "Cấu hình & Làm bài"
+      );
+      btn.type = "button";
+      btn.addEventListener("click", () => openExamConfig(exam));
+
+      card.appendChild(top);
+      card.appendChild(btn);
+      grid.appendChild(card);
+    });
+  }
+
+  // ==================== UPLOAD LOGIC (FR-01) ====================
+  function setUploadTab(mode) {
+    state.uploadMode = mode;
+    const isFile = mode === "file";
+    $("panel-upload-file").classList.toggle("hidden", !isFile);
+    $("panel-upload-text").classList.toggle("hidden", isFile);
+
+    $("tab-upload-file").className = isFile
+      ? "flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition"
+      : "flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition";
+    $("tab-upload-text").className = !isFile
+      ? "flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition"
+      : "flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition";
+  }
+
+  function updateSelectedFile(file) {
+    state.selectedFile = file || null;
+    const label = $("selected-file-name");
+    if (!file) {
+      label.classList.add("hidden");
+      label.textContent = "";
+      return;
+    }
+    const sizeKB = (file.size / 1024).toFixed(1);
+    label.textContent = `${file.name} (${sizeKB} KB)`;
+    label.classList.remove("hidden");
+  }
+
+  function showUploadError(message) {
+    $("upload-success-box").classList.add("hidden");
+    const box = $("upload-error-box");
+    box.textContent = message;
+    box.classList.remove("hidden");
+  }
+
+  async function handleUploadSubmit(event) {
+    event.preventDefault();
+    $("upload-error-box").classList.add("hidden");
+    $("upload-success-box").classList.add("hidden");
+
+    const formData = new FormData();
+    const customTitle = $("upload-title").value.trim();
+    if (customTitle) {
+      formData.append("title", customTitle);
+    }
+
+    if (state.uploadMode === "file") {
+      const file = state.selectedFile;
+      if (!file) {
+        showUploadError("Vui lòng chọn một file .docx hoặc .txt để tải lên.");
+        return;
+      }
+      const lowerName = file.name.toLowerCase();
+      if (!lowerName.endsWith(".docx") && !lowerName.endsWith(".txt")) {
+        showUploadError("Định dạng file không hợp lệ. Chỉ hỗ trợ file .docx hoặc .txt.");
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        showUploadError("Dung lượng file vượt quá giới hạn 2MB.");
+        return;
+      }
+      if (file.size === 0) {
+        showUploadError("File tải lên đang rỗng.");
+        return;
+      }
+      formData.append("file", file);
+    } else {
+      const rawText = $("upload-raw-text").value;
+      if (!rawText.trim()) {
+        showUploadError("Vui lòng dán nội dung đề cương vào ô văn bản.");
+        return;
+      }
+      formData.append("raw_text", rawText);
+    }
+
+    const submitBtn = $("btn-upload-submit");
+    submitBtn.disabled = true;
+    $("upload-submit-label").textContent = "Đang bóc tách đề cương...";
+
+    try {
+      const res = await apiFetch("/api/exams/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      await loadExams();
+
+      const createdItems = Array.isArray(res.exams) && res.exams.length > 0
+        ? res.exams
+        : [{ exam_id: res.exam_id, title: res.title, total_questions: res.total_questions }];
+
+      $("upload-success-text").textContent =
+        `Tạo thành công ${createdItems.length} bộ đề với tổng cộng ${res.total_questions} câu hỏi hợp lệ!`;
+
+      const actionsContainer = $("upload-created-actions");
+      clearChildren(actionsContainer);
+      createdItems.forEach((item) => {
+        const startBtn = el(
+          "button",
+          "px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition",
+          `Làm ngay: ${item.title} (${item.total_questions} câu)`
+        );
+        startBtn.type = "button";
+        startBtn.addEventListener("click", () => {
+          openExamConfig({
+            id: item.exam_id,
+            title: item.title,
+            description: item.description || "",
+            total_questions: item.total_questions,
+          });
+        });
+        actionsContainer.appendChild(startBtn);
+      });
+
+      const warningsBox = $("upload-warnings-box");
+      const warningsList = $("upload-warnings-list");
+      clearChildren(warningsList);
+      if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+        res.warnings.forEach((w) => {
+          warningsList.appendChild(el("li", "break-anywhere", w));
+        });
+        warningsBox.classList.remove("hidden");
+      } else {
+        warningsBox.classList.add("hidden");
+      }
+
+      $("upload-success-box").classList.remove("hidden");
+      $("upload-raw-text").value = "";
+      $("upload-title").value = "";
+      $("upload-file-input").value = "";
+      updateSelectedFile(null);
+    } catch (err) {
+      showUploadError(err.message);
+    } finally {
+      submitBtn.disabled = false;
+      $("upload-submit-label").textContent = "Bóc tách & Tạo đề thi";
+    }
+  }
+
+  // ==================== CONFIG VIEW (FR-02 / AC-02.1) ====================
+  function openExamConfig(examSummary) {
+    state.selectedExamSummary = examSummary;
+    $("config-total-badge").textContent = `${examSummary.total_questions} câu hỏi`;
+    $("config-exam-title").textContent = examSummary.title;
+    $("config-exam-desc").textContent =
+      examSummary.description || "Thiết lập tùy chọn trước khi bắt đầu làm bài.";
+    $("config-shuffle").checked = false;
+    const suggestedMinutes = Math.max(10, Math.min(60, Math.ceil(examSummary.total_questions * 0.75)));
+    $("config-duration").value = String(suggestedMinutes);
+    $("config-error").classList.add("hidden");
+    showView("view-config");
+  }
+
+  function shuffleArray(items) {
+    const arr = items.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  async function startNewExamSession() {
+    if (!state.selectedExamSummary) return;
+    const durationMin = parseInt($("config-duration").value, 10);
+    if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > 180) {
+      $("config-error").textContent = "Vui lòng nhập thời gian làm bài từ 1 đến 180 phút.";
+      $("config-error").classList.remove("hidden");
+      return;
+    }
+
+    const shuffle = $("config-shuffle").checked;
+    const startBtn = $("btn-start-exam");
+    startBtn.disabled = true;
+    startBtn.textContent = "Đang tải đề thi...";
+    $("config-error").classList.add("hidden");
+
+    try {
+      const examDetail = await apiFetch(`/api/exams/${state.selectedExamSummary.id}`);
+      const questions = shuffle ? shuffleArray(examDetail.questions) : examDetail.questions;
+      const totalDurationSeconds = durationMin * 60;
+
+      beginActiveSession({
+        examId: examDetail.id,
+        examTitle: examDetail.title,
+        mode: "full",
+        questions,
+        answers: {},
+        remainingSeconds: totalDurationSeconds,
+        totalDurationSeconds,
+        shuffle,
+        locked: false,
+      });
+    } catch (err) {
+      $("config-error").textContent = `Không thể tải đề thi: ${err.message}`;
+      $("config-error").classList.remove("hidden");
+    } finally {
+      startBtn.disabled = false;
+      startBtn.textContent = "Bắt đầu làm bài";
+    }
+  }
+
+  // ==================== ACTIVE EXAM VIEW (FR-02, BRule-03) ====================
+  function stopTimer() {
+    if (state.timerInterval) {
+      clearInterval(state.timerInterval);
+      state.timerInterval = null;
+    }
+  }
+
+  function updateTimerDisplay() {
+    if (!state.activeSession) return;
+    const sec = state.activeSession.remainingSeconds;
+    const box = $("exam-timer-box");
+    box.textContent = formatMMSS(sec);
+
+    box.classList.remove(
+      "bg-slate-100",
+      "text-slate-900",
+      "border-slate-200",
+      "bg-amber-50",
+      "text-amber-700",
+      "border-amber-300",
+      "bg-rose-50",
+      "text-rose-700",
+      "border-rose-300"
+    );
+
+    if (sec <= 30) {
+      box.classList.add("bg-rose-50", "text-rose-700", "border-rose-300");
+    } else if (sec <= 120) {
+      box.classList.add("bg-amber-50", "text-amber-700", "border-amber-300");
+    } else {
+      box.classList.add("bg-slate-100", "text-slate-900", "border-slate-200");
+    }
+  }
+
+  function startTimer() {
+    stopTimer();
+    updateTimerDisplay();
+
+    if (state.activeSession.remainingSeconds <= 0) {
+      handleTimeExpired();
+      return;
+    }
+
+    state.timerInterval = setInterval(() => {
+      if (!state.activeSession || state.activeSession.locked) return;
+      state.activeSession.remainingSeconds = Math.max(0, state.activeSession.remainingSeconds - 1);
+      updateTimerDisplay();
+      saveDraftToStorage();
+
+      if (state.activeSession.remainingSeconds === 0) {
+        stopTimer();
+        handleTimeExpired();
+      }
+    }, 1000);
+  }
+
+  function handleTimeExpired() {
+    if (!state.activeSession) return;
+    state.activeSession.locked = true;
+    saveDraftToStorage();
+    lockExamInputs(true);
+    showExamBanner("Hết giờ làm bài (00:00)! Hệ thống đang tự động nộp bài...", "warning", false);
+    submitExamAnswers();
+  }
+
+  function lockExamInputs(locked) {
+    const inputs = $("exam-questions-container").querySelectorAll("input");
+    inputs.forEach((inp) => {
+      inp.disabled = locked;
+    });
+    $("btn-submit-exam").disabled = locked;
+  }
+
+  function showExamBanner(message, tone = "error", showRetry = false) {
+    const banner = $("exam-status-banner");
+    const textEl = $("exam-status-text");
+    const retryBtn = $("btn-retry-submit");
+
+    banner.classList.remove(
+      "hidden",
+      "bg-rose-50",
+      "border-rose-200",
+      "text-rose-800",
+      "bg-amber-50",
+      "border-amber-200",
+      "text-amber-900"
+    );
+
+    if (tone === "warning") {
+      banner.classList.add("bg-amber-50", "border-amber-200", "text-amber-900");
+    } else {
+      banner.classList.add("bg-rose-50", "border-rose-200", "text-rose-800");
+    }
+
+    textEl.textContent = message;
+    retryBtn.classList.toggle("hidden", !showRetry);
+    banner.classList.remove("hidden");
+  }
+
+  function hideExamBanner() {
+    $("exam-status-banner").classList.add("hidden");
+  }
+
+  function beginActiveSession(session) {
+    state.activeSession = session;
+    saveDraftToStorage();
+
+    $("exam-active-title").textContent = session.examTitle;
+    const modeBadge = $("exam-mode-badge");
+    if (session.mode === "retry_wrong") {
+      modeBadge.textContent = `Ôn lại câu sai (${session.questions.length} câu)`;
+      modeBadge.classList.remove("hidden");
+    } else {
+      modeBadge.classList.add("hidden");
+    }
+
+    hideExamBanner();
+    $("btn-submit-exam").disabled = Boolean(session.locked);
+    renderExamQuestions();
+    updateProgressIndicators();
+    showView("view-exam");
+    startTimer();
+  }
+
+  function updateProgressIndicators() {
+    if (!state.activeSession) return;
+    const questions = state.activeSession.questions;
+    const answers = state.activeSession.answers;
+    let answeredCount = 0;
+
+    questions.forEach((q, idx) => {
+      const selected = answers[String(q.id)] || [];
+      const isAnswered = selected.length > 0;
+      if (isAnswered) answeredCount++;
+
+      // Update desktop & mobile nav buttons
+      [`nav-d-${q.id}`, `nav-m-${q.id}`].forEach((btnId) => {
+        const navBtn = $(btnId);
+        if (!navBtn) return;
+        navBtn.className = isAnswered
+          ? "w-9 h-9 shrink-0 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition"
+          : "w-9 h-9 shrink-0 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:border-blue-400 transition";
+        navBtn.setAttribute("aria-label", `Câu ${idx + 1}`);
+      });
+    });
+
+    $("exam-progress-text").textContent = `Đã trả lời ${answeredCount} / ${questions.length} câu`;
+    $("sidebar-answered-pill").textContent = `${answeredCount}/${questions.length}`;
+  }
+
+  function renderExamQuestions() {
+    const container = $("exam-questions-container");
+    const navDesktop = $("exam-nav-desktop");
+    const navMobile = $("exam-nav-mobile");
+    clearChildren(container);
+    clearChildren(navDesktop);
+    clearChildren(navMobile);
+
+    const session = state.activeSession;
+    session.questions.forEach((q, idx) => {
+      const displayNum = idx + 1;
+      const qidKey = String(q.id);
+      const selectedSet = new Set(session.answers[qidKey] || []);
+      const isMultiple = q.question_type === "multiple";
+
+      // Navigator buttons
+      const dBtn = el("button", "", String(displayNum));
+      dBtn.id = `nav-d-${q.id}`;
+      dBtn.type = "button";
+      const mBtn = el("button", "", String(displayNum));
+      mBtn.id = `nav-m-${q.id}`;
+      mBtn.type = "button";
+
+      const scrollToQ = () => {
+        const target = $(`q-card-${q.id}`);
+        if (target) {
+          const y = target.getBoundingClientRect().top + window.scrollY - 130;
+          window.scrollTo({ top: y, behavior: "smooth" });
+        }
+      };
+      dBtn.addEventListener("click", scrollToQ);
+      mBtn.addEventListener("click", scrollToQ);
+      navDesktop.appendChild(dBtn);
+      navMobile.appendChild(mBtn);
+
+      // Question card
+      const card = el("article", "bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4");
+      card.id = `q-card-${q.id}`;
+
+      const header = el("div", "flex items-center justify-between gap-2 flex-wrap");
+      header.appendChild(
+        el(
+          "span",
+          "inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white",
+          `Câu ${displayNum}`
+        )
+      );
+      header.appendChild(
+        el(
+          "span",
+          isMultiple
+            ? "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200"
+            : "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600",
+          isMultiple ? "Chọn nhiều đáp án" : "Chọn 1 đáp án"
+        )
+      );
+      card.appendChild(header);
+
+      const contentBox = el("div");
+      renderQuestionBody(contentBox, q.content);
+      card.appendChild(contentBox);
+
+      // Options
+      const optionsWrap = el("div", "space-y-2.5");
+      const optionKeys = Object.keys(q.options_json || {}).sort();
+      optionKeys.forEach((optKey) => {
+        const optText = q.options_json[optKey];
+        const isChecked = selectedSet.has(optKey);
+
+        const label = el(
+          "label",
+          `flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition min-h-[48px] ${
+            isChecked
+              ? "bg-blue-50/70 border-blue-500 ring-1 ring-blue-500"
+              : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+          }`
+        );
+
+        const input = document.createElement("input");
+        input.type = isMultiple ? "checkbox" : "radio";
+        input.name = `question_${q.id}`;
+        input.value = optKey;
+        input.checked = isChecked;
+        input.disabled = Boolean(session.locked);
+        input.className = "mt-0.5 w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 shrink-0";
+
+        input.addEventListener("change", () => {
+          handleOptionChange(q.id, isMultiple, optKey, input.checked, optionsWrap);
+        });
+
+        const keyBadge = el(
+          "span",
+          "font-bold text-xs sm:text-sm text-slate-700 shrink-0 mt-0.5",
+          `${optKey}.`
+        );
+        const textSpan = el(
+          "span",
+          "text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-anywhere",
+          optText
+        );
+
+        label.appendChild(input);
+        label.appendChild(keyBadge);
+        label.appendChild(textSpan);
+        optionsWrap.appendChild(label);
+      });
+
+      card.appendChild(optionsWrap);
+      container.appendChild(card);
+    });
+  }
+
+  function handleOptionChange(questionId, isMultiple, optKey, checked, optionsWrap) {
+    if (!state.activeSession || state.activeSession.locked) return;
+    const qidKey = String(questionId);
+
+    if (isMultiple) {
+      const current = new Set(state.activeSession.answers[qidKey] || []);
+      if (checked) current.add(optKey);
+      else current.delete(optKey);
+      state.activeSession.answers[qidKey] = Array.from(current).sort();
+    } else {
+      state.activeSession.answers[qidKey] = [optKey];
+    }
+
+    // Refresh visual highlight of option labels inside this card
+    const labels = optionsWrap.querySelectorAll("label");
+    labels.forEach((lbl) => {
+      const inp = lbl.querySelector("input");
+      const active = inp && inp.checked;
+      lbl.className = `flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition min-h-[48px] ${
+        active
+          ? "bg-blue-50/70 border-blue-500 ring-1 ring-blue-500"
+          : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+      }`;
+    });
+
+    saveDraftToStorage();
+    updateProgressIndicators();
+  }
+
+  // ==================== SUBMIT & NETWORK RETRY (AC-02.4, NFR-04) ====================
+  function openConfirmModal(title, message, confirmLabel, onConfirm) {
+    $("modal-title").textContent = title;
+    $("modal-message").textContent = message;
+    $("modal-confirm-btn").textContent = confirmLabel;
+    state.modalConfirmCallback = onConfirm;
+    $("confirm-modal").classList.remove("hidden");
+  }
+
+  function closeConfirmModal() {
+    $("confirm-modal").classList.add("hidden");
+    state.modalConfirmCallback = null;
+  }
+
+  function requestManualSubmit() {
+    if (!state.activeSession || state.isSubmitting) return;
+    const questions = state.activeSession.questions;
+    const answers = state.activeSession.answers;
+    const unanswered = questions.filter((q) => {
+      const picked = answers[String(q.id)] || [];
+      return picked.length === 0;
+    }).length;
+
+    if (unanswered > 0) {
+      openConfirmModal(
+        "Còn câu chưa trả lời",
+        `Bạn còn ${unanswered} / ${questions.length} câu chưa chọn đáp án. Bạn có chắc chắn muốn nộp bài ngay không?`,
+        "Vẫn nộp bài",
+        () => submitExamAnswers()
+      );
+    } else {
+      submitExamAnswers();
+    }
+  }
+
+  async function submitExamAnswers() {
+    if (!state.activeSession || state.isSubmitting) return;
+    state.isSubmitting = true;
+    const submitBtn = $("btn-submit-exam");
+    const retryBtn = $("btn-retry-submit");
+    submitBtn.disabled = true;
+    retryBtn.disabled = true;
+    submitBtn.textContent = "Đang chấm điểm...";
+
+    const session = state.activeSession;
+    const elapsed = Math.max(0, session.totalDurationSeconds - session.remainingSeconds);
+
+    const payload = {
+      user_answers_json: session.answers,
+    };
+    if (session.mode === "retry_wrong") {
+      payload.question_ids = session.questions.map((q) => q.id);
+    }
+
+    try {
+      const result = await apiFetch(`/api/exams/${session.examId}/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      stopTimer();
+      clearDraftFromStorage();
+      state.lastResult = result;
+      state.lastElapsedSeconds = elapsed;
+      state.resultFilter = "all";
+      state.activeSession = null;
+      renderResultView();
+    } catch (err) {
+      // NFR-04: Keep answers & draft intact, show Retry button
+      if (!session.locked) {
+        submitBtn.disabled = false;
+      }
+      retryBtn.disabled = false;
+      showExamBanner(
+        `Không thể nộp bài (${err.message}). Đáp án của bạn vẫn được lưu an toàn.`,
+        "error",
+        true
+      );
+    } finally {
+      state.isSubmitting = false;
+      submitBtn.textContent = "Nộp bài";
+    }
+  }
+
+  // ==================== RESULT VIEW (FR-03, BRule-04) ====================
+  function renderResultView() {
+    const res = state.lastResult;
+    if (!res) return;
+
+    $("result-exam-title").textContent = res.exam_title;
+    $("result-meta-text").textContent = `Mã lượt thi #${res.id} · Chấm điểm tự động theo BRule-02`;
+    $("result-score").textContent = Number(res.score).toFixed(2);
+    $("result-correct-ratio").textContent = `${res.correct_count} / ${res.total_questions}`;
+    $("result-duration-text").textContent = `Thời gian: ${formatDurationWords(state.lastElapsedSeconds)}`;
+
+    const wrongCount = (res.wrong_question_ids || []).length;
+    const isPerfect = wrongCount === 0 && res.total_questions > 0;
+    $("result-perfect-banner").classList.toggle("hidden", !isPerfect);
+
+    const retryWrongBtn = $("btn-retry-wrong");
+    if (wrongCount > 0) {
+      retryWrongBtn.textContent = `Ôn lại các câu sai (${wrongCount} câu)`;
+      retryWrongBtn.classList.remove("hidden");
+    } else {
+      retryWrongBtn.classList.add("hidden");
+    }
+
+    setResultFilter("all");
+    showView("view-result");
+  }
+
+  function setResultFilter(filterName) {
+    state.resultFilter = filterName;
+    document.querySelectorAll(".result-filter-btn").forEach((btn) => {
+      const active = btn.dataset.filter === filterName;
+      btn.className = active
+        ? "result-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm"
+        : "result-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900";
+    });
+    renderResultDetails();
+  }
+
+  function renderResultDetails() {
+    const res = state.lastResult;
+    const container = $("result-details-container");
+    clearChildren(container);
+    if (!res || !Array.isArray(res.details)) return;
+
+    const filtered = res.details.filter((d) => {
+      if (state.resultFilter === "wrong") return !d.is_correct;
+      if (state.resultFilter === "correct") return d.is_correct;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      container.appendChild(
+        el(
+          "div",
+          "bg-white border border-slate-200 rounded-xl p-6 text-center text-sm text-slate-500",
+          "Không có câu hỏi nào trong mục lọc này."
+        )
+      );
+      return;
+    }
+
+    filtered.forEach((item, idx) => {
+      const card = el(
+        "article",
+        `bg-white border rounded-2xl p-4 sm:p-6 shadow-sm space-y-4 ${
+          item.is_correct ? "border-emerald-200" : "border-rose-200"
+        }`
+      );
+
+      const userSet = new Set(item.user_answers || []);
+      const correctSet = new Set(item.correct_answers || []);
+      const isUnanswered = userSet.size === 0;
+
+      // Card header
+      const header = el("div", "flex items-center justify-between gap-2 flex-wrap");
+      const leftMeta = el("div", "flex items-center gap-2");
+      leftMeta.appendChild(
+        el(
+          "span",
+          "inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white",
+          `Câu ${item.order_index || idx + 1}`
+        )
+      );
+      if (item.question_type === "multiple") {
+        leftMeta.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700",
+            "Nhiều đáp án"
+          )
+        );
+      }
+      header.appendChild(leftMeta);
+
+      if (item.is_correct) {
+        header.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200",
+            "Đúng"
+          )
+        );
+      } else if (isUnanswered) {
+        header.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200",
+            "Bỏ trống (Sai)"
+          )
+        );
+      } else {
+        header.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200",
+            "Sai"
+          )
+        );
+      }
+      card.appendChild(header);
+
+      // Question text (BRule-03 safe)
+      const qBody = el("div");
+      renderQuestionBody(qBody, item.content);
+      card.appendChild(qBody);
+
+      // Options colored per AC-03.2
+      const optsWrap = el("div", "space-y-2");
+      const optKeys = Object.keys(item.options_json || {}).sort();
+      optKeys.forEach((optKey) => {
+        const isCorrectOpt = correctSet.has(optKey);
+        const isUserOpt = userSet.has(optKey);
+
+        let rowClass = "border-slate-200 bg-slate-50/50 text-slate-800";
+        let tagText = "";
+        let tagClass = "";
+
+        if (isCorrectOpt && isUserOpt) {
+          rowClass = "border-emerald-500 bg-emerald-50 text-emerald-950";
+          tagText = "Bạn chọn đúng";
+          tagClass = "bg-emerald-600 text-white";
+        } else if (isCorrectOpt) {
+          rowClass = "border-emerald-500 bg-emerald-50 text-emerald-950";
+          tagText = "Đáp án đúng";
+          tagClass = "bg-emerald-600 text-white";
+        } else if (isUserOpt) {
+          rowClass = "border-rose-400 bg-rose-50 text-rose-950";
+          tagText = "Bạn chọn sai";
+          tagClass = "bg-rose-600 text-white";
+        }
+
+        const row = el(
+          "div",
+          `flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border text-sm ${rowClass}`
+        );
+        const left = el("div", "flex items-start gap-2.5 min-w-0");
+        left.appendChild(el("span", "font-bold shrink-0", `${optKey}.`));
+        left.appendChild(
+          el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", item.options_json[optKey])
+        );
+        row.appendChild(left);
+
+        if (tagText) {
+          row.appendChild(
+            el(
+              "span",
+              `px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 self-start sm:self-center ${tagClass}`,
+              tagText
+            )
+          );
+        }
+        optsWrap.appendChild(row);
+      });
+      card.appendChild(optsWrap);
+
+      // Explanation box (BRule-04)
+      if (item.explanation) {
+        const expBox = el(
+          "div",
+          "rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-1"
+        );
+        expBox.appendChild(
+          el("p", "text-xs font-bold text-amber-900 uppercase tracking-wide", "Lưu ý đối chiếu & hiệu đính đáp án")
+        );
+        expBox.appendChild(
+          el("p", "text-xs sm:text-sm text-amber-900 leading-relaxed whitespace-pre-wrap break-anywhere", item.explanation)
+        );
+        card.appendChild(expBox);
+      }
+
+      container.appendChild(card);
+    });
+  }
+
+  async function startRetryWrongSession() {
+    const res = state.lastResult;
+    if (!res || !res.wrong_question_ids || res.wrong_question_ids.length === 0) return;
+
+    const btn = $("btn-retry-wrong");
+    btn.disabled = true;
+    btn.textContent = "Đang chuẩn bị câu sai...";
+
+    try {
+      // Fetch fresh public exam questions (without answers per NFR-03) and filter to wrong_question_ids
+      const examDetail = await apiFetch(`/api/exams/${res.exam_id}`);
+      const wrongSet = new Set(res.wrong_question_ids);
+      const wrongQuestions = examDetail.questions.filter((q) => wrongSet.has(q.id));
+      if (wrongQuestions.length === 0) {
+        return;
+      }
+
+      const durationSeconds = Math.max(5, Math.ceil(wrongQuestions.length * 1)) * 60;
+      beginActiveSession({
+        examId: examDetail.id,
+        examTitle: examDetail.title,
+        mode: "retry_wrong",
+        questions: wrongQuestions,
+        answers: {},
+        remainingSeconds: durationSeconds,
+        totalDurationSeconds: durationSeconds,
+        shuffle: false,
+        locked: false,
+      });
+    } catch (err) {
+      alert(`Không thể khởi tạo lượt ôn lại câu sai: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = `Ôn lại các câu sai (${res.wrong_question_ids.length} câu)`;
+    }
+  }
+
+  function retakeFullExam() {
+    if (!state.lastResult) return;
+    const matched = state.exams.find((e) => e.id === state.lastResult.exam_id);
+    openExamConfig(
+      matched || {
+        id: state.lastResult.exam_id,
+        title: state.lastResult.exam_title,
+        description: "",
+        total_questions: state.lastResult.total_questions,
+      }
+    );
+  }
+
+  // ==================== NAVIGATION & EVENTS ====================
+  function goHome() {
+    stopTimer();
+    state.activeSession = null;
+    updateHomeDraftBanner();
+    showView("view-home");
+  }
+
+  function bindEvents() {
+    $("nav-logo-btn").addEventListener("click", goHome);
+    $("nav-home-btn").addEventListener("click", goHome);
+    $("btn-refresh-exams").addEventListener("click", loadExams);
+    $("btn-retry-exams").addEventListener("click", loadExams);
+
+    // Draft resume / discard
+    $("btn-resume-draft").addEventListener("click", () => {
+      const draft = loadDraftFromStorage();
+      if (draft) {
+        beginActiveSession(draft);
+      }
+    });
+    $("btn-discard-draft").addEventListener("click", () => {
+      clearDraftFromStorage();
+      updateHomeDraftBanner();
+    });
+
+    // Upload tabs & dropzone
+    $("tab-upload-file").addEventListener("click", () => setUploadTab("file"));
+    $("tab-upload-text").addEventListener("click", () => setUploadTab("text"));
+
+    const fileInput = $("upload-file-input");
+    fileInput.addEventListener("change", (e) => {
+      updateSelectedFile(e.target.files[0] || null);
+    });
+
+    const dropzone = $("file-dropzone");
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("border-blue-500", "bg-blue-50/50");
+    });
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("border-blue-500", "bg-blue-50/50");
+    });
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("border-blue-500", "bg-blue-50/50");
+      if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+        updateSelectedFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    $("upload-form").addEventListener("submit", handleUploadSubmit);
+
+    // Config view
+    $("btn-config-back").addEventListener("click", goHome);
+    document.querySelectorAll(".duration-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $("config-duration").value = btn.dataset.minutes;
+      });
+    });
+    $("btn-start-exam").addEventListener("click", startNewExamSession);
+
+    // Exam view
+    $("btn-submit-exam").addEventListener("click", requestManualSubmit);
+    $("btn-retry-submit").addEventListener("click", submitExamAnswers);
+
+    // Modal
+    $("modal-cancel-btn").addEventListener("click", closeConfirmModal);
+    $("modal-confirm-btn").addEventListener("click", () => {
+      const cb = state.modalConfirmCallback;
+      closeConfirmModal();
+      if (cb) cb();
+    });
+
+    // Result view
+    $("btn-retry-wrong").addEventListener("click", startRetryWrongSession);
+    $("btn-retake-full").addEventListener("click", retakeFullExam);
+    $("btn-result-home").addEventListener("click", goHome);
+    document.querySelectorAll(".result-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setResultFilter(btn.dataset.filter));
+    });
+  }
+
+  function init() {
+    bindEvents();
+    loadExams();
+
+    // AC-02.3: Automatically restore active exam session on F5 / page reload
+    const savedDraft = loadDraftFromStorage();
+    if (savedDraft) {
+      beginActiveSession(savedDraft);
+    } else {
+      updateHomeDraftBanner();
+      showView("view-home");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

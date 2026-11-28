@@ -1,0 +1,296 @@
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session, joinedload
+
+from app.database import get_db
+from app.models import Attempt, Exam, Question
+from app.parser import ParsedExam, parse_docx_bytes, parse_text
+from app.schemas import (
+    AttemptResultResponse,
+    ExamDetailResponse,
+    ExamSubmitRequest,
+    ExamSummary,
+    ExamUploadResponse,
+    QuestionResultDetail,
+    UploadedExamItem,
+)
+from app.seed import SAMPLE_DOCX_PATH, save_parsed_exams
+
+router = APIRouter(prefix="/api", tags=["QuizPrep API"])
+
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB (AC-01.2)
+ALLOWED_EXTENSIONS = {".docx", ".txt"}
+
+
+def _decode_text_bytes(raw: bytes) -> str:
+    """Decode uploaded .txt bytes cleanly supporting UTF-8 BOM and Vietnamese encodings."""
+    for encoding in ("utf-8-sig", "utf-8", "cp1258", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _build_attempt_response(
+    attempt: Attempt,
+    exam: Exam,
+    target_question_ids: Optional[list[int]] = None,
+) -> AttemptResultResponse:
+    """Reconstruct detailed per-question grading payload for an Attempt."""
+    questions = sorted(exam.questions, key=lambda q: q.order_index)
+    if target_question_ids is not None:
+        id_set = set(target_question_ids)
+        questions = [q for q in questions if q.id in id_set]
+    user_answers_map: dict[str, list[str]] = attempt.user_answers_json or {}
+    details: list[QuestionResultDetail] = []
+
+    for q in questions:
+        correct_list = sorted({str(a).strip().upper() for a in (q.correct_answers_json or [])})
+        user_list = sorted({str(a).strip().upper() for a in user_answers_map.get(str(q.id), [])})
+        is_correct = bool(correct_list) and (user_list == correct_list)
+        details.append(
+            QuestionResultDetail(
+                question_id=q.id,
+                order_index=q.order_index,
+                content=q.content,
+                options_json=q.options_json,
+                question_type=q.question_type,  # type: ignore[arg-type]
+                user_answers=user_list,
+                correct_answers=correct_list,
+                is_correct=is_correct,
+                explanation=q.explanation,
+            )
+        )
+
+    return AttemptResultResponse(
+        id=attempt.id,
+        exam_id=exam.id,
+        exam_title=exam.title,
+        score=float(attempt.score),
+        correct_count=attempt.correct_count,
+        total_questions=len(questions),
+        wrong_question_ids=list(attempt.wrong_question_ids_json or []),
+        details=details,
+        created_at=attempt.created_at,
+    )
+
+
+@router.get("/sample-file")
+def download_sample_file():
+    """Download the sample Web Programming .docx outline (TR-01)."""
+    if not SAMPLE_DOCX_PATH.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy file đề cương mẫu.",
+        )
+    return FileResponse(
+        path=str(SAMPLE_DOCX_PATH),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename="On_Tap_Trac_Nghiem_Lap_Trinh_Web.docx",
+    )
+
+
+@router.get("/exams", response_model=list[ExamSummary])
+def list_exams(db: Session = Depends(get_db)):
+    """Get all available exams (id, title, description, total_questions)."""
+    return db.query(Exam).order_by(Exam.id.asc()).all()
+
+
+@router.post("/exams/upload", response_model=ExamUploadResponse, status_code=status.HTTP_201_CREATED)
+async def upload_exam(
+    file: Optional[UploadFile] = File(default=None),
+    raw_text: Optional[str] = Form(default=None),
+    title: Optional[str] = Form(default=None),
+    db: Session = Depends(get_db),
+):
+    """Upload a .docx/.txt file or paste raw text to parse into one or more exams."""
+    has_file = file is not None and bool(file.filename)
+    has_text = raw_text is not None and bool(raw_text.strip())
+
+    if not has_file and not has_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng tải lên file (.docx, .txt) hoặc dán nội dung đề cương.",
+        )
+
+    parsed_sections: list[ParsedExam] = []
+    if has_file:
+        assert file is not None and file.filename is not None
+        ext = Path(file.filename).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Định dạng file không hợp lệ. Hệ thống chỉ hỗ trợ file .docx hoặc .txt.",
+            )
+
+        content_bytes = await file.read()
+        if len(content_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Dung lượng file vượt quá giới hạn tối đa 2MB.",
+            )
+        if len(content_bytes) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="File tải lên rỗng. Vui lòng kiểm tra lại nội dung đề cương.",
+            )
+
+        fallback_title = title.strip() if title and title.strip() else Path(file.filename).stem
+        if ext == ".docx":
+            try:
+                parsed_sections = parse_docx_bytes(content_bytes, default_title=fallback_title)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Không thể đọc file .docx: {exc}",
+                ) from exc
+        else:
+            decoded = _decode_text_bytes(content_bytes)
+            parsed_sections = parse_text(decoded, default_title=fallback_title)
+    else:
+        assert raw_text is not None
+        if len(raw_text.encode("utf-8")) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Nội dung văn bản vượt quá giới hạn tối đa 2MB.",
+            )
+        fallback_title = title.strip() if title and title.strip() else "Đề thi dán trực tiếp"
+        parsed_sections = parse_text(raw_text, default_title=fallback_title)
+
+    valid_sections = [sec for sec in parsed_sections if len(sec.questions) > 0]
+    if not valid_sections:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Không bóc tách được câu hỏi hợp lệ nào. "
+                "Vui lòng đảm bảo đúng định dạng mẫu: 'Câu 1. ...', phương án 'A. ...', "
+                "và bảng 'BẢNG ĐÁP ÁN' ở cuối phần."
+            ),
+        )
+
+    created_exams = save_parsed_exams(db, valid_sections)
+    all_warnings: list[str] = []
+    exam_items: list[UploadedExamItem] = []
+    multi_section = len(created_exams) > 1
+
+    for sec, exam_obj in zip(valid_sections, created_exams):
+        if multi_section:
+            prefixed = [f"[{exam_obj.title}] {w}" for w in sec.warnings]
+            all_warnings.extend(prefixed)
+        else:
+            all_warnings.extend(sec.warnings)
+        exam_items.append(
+            UploadedExamItem(
+                exam_id=exam_obj.id,
+                title=exam_obj.title,
+                description=exam_obj.description,
+                total_questions=exam_obj.total_questions,
+                warnings=sec.warnings,
+            )
+        )
+
+    total_valid = sum(item.total_questions for item in exam_items)
+    return ExamUploadResponse(
+        exam_id=created_exams[0].id,
+        title=created_exams[0].title,
+        total_questions=total_valid,
+        warnings=all_warnings,
+        exams=exam_items,
+    )
+
+
+@router.get("/exams/{exam_id}", response_model=ExamDetailResponse)
+def get_exam_detail(exam_id: int, db: Session = Depends(get_db)):
+    """Get exam metadata and questions WITHOUT correct_answers_json (NFR-03)."""
+    exam = (
+        db.query(Exam)
+        .options(joinedload(Exam.questions))
+        .filter(Exam.id == exam_id)
+        .first()
+    )
+    if exam is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy bộ đề thi.")
+    return exam
+
+
+@router.post("/exams/{exam_id}/submit", response_model=AttemptResultResponse)
+def submit_exam(
+    exam_id: int,
+    payload: ExamSubmitRequest,
+    db: Session = Depends(get_db),
+):
+    """Grade exam answers on the backend per BRule-02 and persist the attempt."""
+    exam = (
+        db.query(Exam)
+        .options(joinedload(Exam.questions))
+        .filter(Exam.id == exam_id)
+        .first()
+    )
+    if exam is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy bộ đề thi.")
+
+    questions: list[Question] = sorted(exam.questions, key=lambda q: q.order_index)
+    target_question_ids: Optional[list[int]] = None
+    if payload.question_ids:
+        requested_set = set(payload.question_ids)
+        questions = [q for q in questions if q.id in requested_set]
+        if not questions:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Danh sách câu hỏi cần chấm không hợp lệ.",
+            )
+        target_question_ids = [q.id for q in questions]
+
+    total_questions = len(questions)
+    correct_count = 0
+    wrong_question_ids: list[int] = []
+    normalized_user_answers: dict[str, list[str]] = {}
+
+    for q in questions:
+        qid_key = str(q.id)
+        user_choices = sorted({a.upper() for a in payload.user_answers_json.get(qid_key, [])})
+        if user_choices:
+            normalized_user_answers[qid_key] = user_choices
+
+        correct_choices = sorted({str(a).strip().upper() for a in (q.correct_answers_json or [])})
+        if correct_choices and user_choices == correct_choices:
+            correct_count += 1
+        else:
+            wrong_question_ids.append(q.id)
+
+    score = round((correct_count / total_questions) * 10, 2) if total_questions > 0 else 0.0
+
+    attempt = Attempt(
+        exam_id=exam.id,
+        user_answers_json=normalized_user_answers,
+        score=score,
+        correct_count=correct_count,
+        wrong_question_ids_json=wrong_question_ids,
+    )
+    db.add(attempt)
+    db.commit()
+    db.refresh(attempt)
+
+    return _build_attempt_response(attempt, exam, target_question_ids=target_question_ids)
+
+
+@router.get("/attempts/{attempt_id}", response_model=AttemptResultResponse)
+def get_attempt_detail(attempt_id: int, db: Session = Depends(get_db)):
+    """Retrieve a previously graded attempt and its per-question review details."""
+    attempt = (
+        db.query(Attempt)
+        .options(joinedload(Attempt.exam).joinedload(Exam.questions))
+        .filter(Attempt.id == attempt_id)
+        .first()
+    )
+    if attempt is None or attempt.exam is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy kết quả lượt làm bài.",
+        )
+
+    return _build_attempt_response(attempt, attempt.exam)

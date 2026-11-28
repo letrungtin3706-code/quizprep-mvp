@@ -1,0 +1,23 @@
+/* Custom polish complementing Tailwind CSS CDN */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Ensure long code strings or URLs never break 360px mobile layout (NFR-01) */
+.break-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Subtle custom scrollbar for question navigator */
+#exam-nav-desktop::-webkit-scrollbar,
+#exam-nav-mobile::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+#exam-nav-desktop::-webkit-scrollbar-thumb,
+#exam-nav-mobile::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}

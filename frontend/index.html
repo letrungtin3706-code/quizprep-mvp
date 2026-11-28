@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuizPrep MVP — Ôn thi Trắc nghiệm Trực tuyến</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased overflow-x-hidden flex flex-col">
+  <!-- Top Navbar -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
+      <button
+        id="nav-logo-btn"
+        type="button"
+        class="flex items-center gap-2.5 text-left focus:outline-none group"
+      >
+        <span class="w-8 h-8 rounded-lg bg-blue-600 text-white font-bold text-sm flex items-center justify-center shadow-sm group-hover:bg-blue-700 transition">
+          QP
+        </span>
+        <div>
+          <span class="font-bold text-slate-900 text-base tracking-tight block leading-none">QuizPrep</span>
+          <span class="text-[11px] text-slate-500 font-medium">MVP Ôn thi Trắc nghiệm</span>
+        </div>
+      </button>
+
+      <div class="flex items-center gap-2">
+        <button
+          id="nav-home-btn"
+          type="button"
+          class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 transition"
+        >
+          Trang chủ
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8">
+    <!-- ==================== VIEW 1: HOME ==================== -->
+    <section id="view-home" class="space-y-8">
+      <!-- Intro Banner -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm">
+        <div class="max-w-3xl space-y-2">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+            Miễn phí · Không cần đăng nhập
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+            Ôn thi trắc nghiệm nhanh từ file đề cương
+          </h1>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            Chọn ngay bộ đề Lập trình Web có sẵn hoặc tải lên đề cương <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs font-mono">.docx</code> / <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs font-mono">.txt</code> để thi thử đếm ngược, tự lưu tiến độ và ôn lại các câu làm sai.
+          </p>
+        </div>
+      </div>
+
+      <!-- Resume Draft Banner (shown if localStorage has an active session) -->
+      <div
+        id="home-resume-banner"
+        class="hidden bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div class="space-y-0.5">
+          <p class="text-sm font-semibold text-blue-900">Bạn có bài thi đang làm dở</p>
+          <p id="home-resume-text" class="text-xs sm:text-sm text-blue-700"></p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="btn-resume-draft"
+            type="button"
+            class="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition"
+          >
+            Tiếp tục làm bài
+          </button>
+          <button
+            id="btn-discard-draft"
+            type="button"
+            class="px-3 py-2 rounded-lg bg-white text-slate-700 text-sm font-medium border border-slate-300 hover:bg-slate-50 transition"
+          >
+            Xóa nháp
+          </button>
+        </div>
+      </div>
+
+      <!-- Available Exams -->
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900">Bộ đề thi có sẵn</h2>
+            <p class="text-xs sm:text-sm text-slate-500">Chọn một bộ đề để thiết lập thời gian và bắt đầu thi thử</p>
+          </div>
+          <button
+            id="btn-refresh-exams"
+            type="button"
+            class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition"
+          >
+            Làm mới
+          </button>
+        </div>
+
+        <div id="exams-loading" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="h-40 rounded-xl bg-white border border-slate-200 p-5 animate-pulse"></div>
+          <div class="h-40 rounded-xl bg-white border border-slate-200 p-5 animate-pulse"></div>
+          <div class="h-40 rounded-xl bg-white border border-slate-200 p-5 animate-pulse"></div>
+        </div>
+
+        <div
+          id="exams-error"
+          class="hidden bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <span id="exams-error-text">Không thể tải danh sách bộ đề.</span>
+          <button
+            id="btn-retry-exams"
+            type="button"
+            class="px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-700 font-medium text-xs hover:bg-rose-100 self-start sm:self-auto"
+          >
+            Thử lại
+          </button>
+        </div>
+
+        <div id="exams-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+
+      <!-- Upload / Paste Section -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900">Tạo đề mới từ file hoặc văn bản</h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+              Hỗ trợ file <span class="font-medium text-slate-700">.docx, .txt</span> (tối đa 2MB) hoặc dán trực tiếp nội dung đề cương.
+            </p>
+          </div>
+          <a
+            id="link-sample-file"
+            href="/api/sample-file"
+            download="On_Tap_Trac_Nghiem_Lap_Trinh_Web.docx"
+            class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 transition shrink-0"
+          >
+            Tải file đề cương mẫu (.docx)
+          </a>
+        </div>
+
+        <!-- Tabs -->
+        <div class="inline-flex rounded-xl bg-slate-100 p-1 w-full sm:w-auto">
+          <button
+            id="tab-upload-file"
+            type="button"
+            class="flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition"
+          >
+            Tải file (.docx / .txt)
+          </button>
+          <button
+            id="tab-upload-text"
+            type="button"
+            class="flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition"
+          >
+            Dán văn bản trực tiếp
+          </button>
+        </div>
+
+        <form id="upload-form" class="space-y-4">
+          <div>
+            <label for="upload-title" class="block text-sm font-medium text-slate-700 mb-1.5">
+              Tên bộ đề (tùy chọn)
+            </label>
+            <input
+              id="upload-title"
+              type="text"
+              maxlength="255"
+              placeholder="Ví dụ: Ôn tập Chương 1 - Mạng máy tính"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+
+          <!-- File Panel -->
+          <div id="panel-upload-file" class="space-y-2">
+            <label
+              for="upload-file-input"
+              id="file-dropzone"
+              class="flex flex-col items-center justify-center w-full rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100/70 hover:border-blue-400 px-4 py-7 cursor-pointer transition text-center"
+            >
+              <span class="text-sm font-semibold text-slate-700">Nhấn để chọn file hoặc kéo thả vào đây</span>
+              <span class="text-xs text-slate-500 mt-1">Chỉ hỗ trợ .docx hoặc .txt (dung lượng tối đa 2MB)</span>
+              <span id="selected-file-name" class="hidden mt-3 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-medium border border-blue-200"></span>
+              <input id="upload-file-input" type="file" accept=".docx,.txt" class="hidden" />
+            </label>
+          </div>
+
+          <!-- Raw Text Panel -->
+          <div id="panel-upload-text" class="hidden space-y-2">
+            <label for="upload-raw-text" class="block text-sm font-medium text-slate-700">
+              Nội dung đề cương
+            </label>
+            <textarea
+              id="upload-raw-text"
+              rows="8"
+              placeholder="Câu 1. Nội dung câu hỏi?&#10;A. Phương án A&#10;B. Phương án B&#10;C. Phương án C&#10;D. Phương án D&#10;&#10;BẢNG ĐÁP ÁN&#10;1 | A"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            ></textarea>
+          </div>
+
+          <!-- Collapsible format guide -->
+          <details class="rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs sm:text-sm text-slate-600">
+            <summary class="cursor-pointer font-medium text-slate-800 select-none">
+              Xem quy ước định dạng đề cương chuẩn
+            </summary>
+            <ul class="mt-2 space-y-1 list-disc list-inside text-xs leading-relaxed">
+              <li>Có thể chia nhiều phần bằng tiêu đề <code class="font-mono bg-white px-1 rounded">PHẦN 1: ...</code> (mỗi phần sẽ tách thành 1 bộ đề riêng).</li>
+              <li>Mỗi câu bắt đầu bằng <code class="font-mono bg-white px-1 rounded">Câu 1.</code> hoặc <code class="font-mono bg-white px-1 rounded">Câu 1:</code>, các phương án bắt đầu bằng <code class="font-mono bg-white px-1 rounded">A.</code>, <code class="font-mono bg-white px-1 rounded">B.</code>... (cùng dòng cách bởi Tab hoặc khác dòng).</li>
+              <li>Cuối mỗi phần đặt <code class="font-mono bg-white px-1 rounded">BẢNG ĐÁP ÁN</code> (dạng bảng Word hoặc <code class="font-mono bg-white px-1 rounded">1 | B</code>, nhiều đáp án ghi <code class="font-mono bg-white px-1 rounded">A, B</code>).</li>
+            </ul>
+          </details>
+
+          <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+            <button
+              id="btn-upload-submit"
+              type="submit"
+              class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-semibold shadow-sm transition flex items-center justify-center gap-2"
+            >
+              <span id="upload-submit-label">Bóc tách &amp; Tạo đề thi</span>
+            </button>
+          </div>
+        </form>
+
+        <!-- Upload Error -->
+        <div id="upload-error-box" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800"></div>
+
+        <!-- Upload Success + Warnings (AC-01.3) -->
+        <div id="upload-success-box" class="hidden space-y-3">
+          <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-3">
+            <p id="upload-success-text" class="text-sm font-semibold text-emerald-900"></p>
+            <div id="upload-created-actions" class="flex flex-wrap gap-2"></div>
+          </div>
+          <div id="upload-warnings-box" class="hidden rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-1.5">
+            <p class="text-sm font-semibold text-amber-900">Cảnh báo câu hỏi bị bỏ qua:</p>
+            <ul id="upload-warnings-list" class="list-disc list-inside text-xs sm:text-sm text-amber-800 space-y-1"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: CONFIG ==================== -->
+    <section id="view-config" class="hidden max-w-2xl mx-auto space-y-5">
+      <button
+        id="btn-config-back"
+        type="button"
+        class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 transition"
+      >
+        ← Quay lại danh sách bộ đề
+      </button>
+
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm space-y-6">
+        <div class="space-y-2 border-b border-slate-100 pb-4">
+          <span id="config-total-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"></span>
+          <h2 id="config-exam-title" class="text-xl sm:text-2xl font-bold text-slate-900"></h2>
+          <p id="config-exam-desc" class="text-sm text-slate-600"></p>
+        </div>
+
+        <div class="space-y-5">
+          <!-- Shuffle Toggle -->
+          <div class="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div>
+              <p class="text-sm font-semibold text-slate-900">Trộn thứ tự câu hỏi</p>
+              <p class="text-xs text-slate-500 mt-0.5">Xáo trộn ngẫu nhiên vị trí các câu hỏi khi bắt đầu làm bài</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input id="config-shuffle" type="checkbox" class="sr-only peer" />
+              <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+            </label>
+          </div>
+
+          <!-- Duration Setting -->
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <p class="text-sm font-semibold text-slate-900">Thời gian làm bài (phút)</p>
+                <p class="text-xs text-slate-500">Hết giờ 00:00 hệ thống tự động khóa đáp án và nộp bài</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  id="config-duration"
+                  type="number"
+                  min="1"
+                  max="180"
+                  value="30"
+                  class="w-24 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <span class="text-sm text-slate-600">phút</span>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" data-minutes="1" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">1 phút (Test)</button>
+              <button type="button" data-minutes="10" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">10 phút</button>
+              <button type="button" data-minutes="15" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">15 phút</button>
+              <button type="button" data-minutes="30" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">30 phút</button>
+              <button type="button" data-minutes="45" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">45 phút</button>
+              <button type="button" data-minutes="60" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">60 phút</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="config-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-800"></div>
+
+        <div class="flex flex-col sm:flex-row gap-3 pt-1">
+          <button
+            id="btn-start-exam"
+            type="button"
+            class="w-full py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold text-sm sm:text-base shadow-sm transition"
+          >
+            Bắt đầu làm bài
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: ACTIVE EXAM ==================== -->
+    <section id="view-exam" class="hidden space-y-5">
+      <!-- Sticky Exam Bar -->
+      <div class="sticky top-14 z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl px-3.5 sm:px-5 py-3 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="exam-mode-badge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800"></span>
+              <h2 id="exam-active-title" class="text-sm sm:text-base font-bold text-slate-900 truncate"></h2>
+            </div>
+            <p id="exam-progress-text" class="text-xs text-slate-500 mt-0.5"></p>
+          </div>
+
+          <div class="flex items-center gap-2.5 shrink-0">
+            <div
+              id="exam-timer-box"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 font-mono text-sm sm:text-base font-bold text-slate-900 tabular-nums"
+            >
+              00:00
+            </div>
+            <button
+              id="btn-submit-exam"
+              type="button"
+              class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-semibold shadow-sm transition"
+            >
+              Nộp bài
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Time-up / Network Error Banner (NFR-04) -->
+      <div id="exam-status-banner" class="hidden rounded-xl p-4 border text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <span id="exam-status-text" class="font-medium"></span>
+        <button
+          id="btn-retry-submit"
+          type="button"
+          class="hidden px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold shrink-0 transition"
+        >
+          Thử nộp lại
+        </button>
+      </div>
+
+      <!-- Mobile Question Navigator -->
+      <div class="lg:hidden bg-white border border-slate-200 rounded-xl p-3">
+        <p class="text-xs font-semibold text-slate-600 mb-2">Điều hướng nhanh câu hỏi</p>
+        <div id="exam-nav-mobile" class="flex gap-1.5 overflow-x-auto pb-1"></div>
+      </div>
+
+      <!-- Questions + Desktop Sidebar -->
+      <div class="grid grid-cols-1 lg:grid-cols-[1fr_270px] gap-6 items-start">
+        <div id="exam-questions-container" class="space-y-4 min-w-0"></div>
+
+        <aside class="hidden lg:block sticky top-36 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-900">Bảng câu hỏi</h3>
+            <span id="sidebar-answered-pill" class="text-xs font-medium text-slate-500"></span>
+          </div>
+          <div id="exam-nav-desktop" class="grid grid-cols-5 gap-2 max-h-[60vh] overflow-y-auto pr-1"></div>
+          <div class="pt-2 border-t border-slate-100 flex items-center gap-3 text-[11px] text-slate-500">
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-blue-600 inline-block"></span> Đã chọn</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-slate-100 border border-slate-300 inline-block"></span> Chưa làm</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: RESULT ==================== -->
+    <section id="view-result" class="hidden space-y-6">
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+          <div class="space-y-1">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Kết quả bài làm</span>
+            <h2 id="result-exam-title" class="text-xl sm:text-2xl font-bold text-slate-900"></h2>
+            <p id="result-meta-text" class="text-xs sm:text-sm text-slate-600"></p>
+          </div>
+          <div class="flex items-center gap-4 bg-slate-50 border border-slate-200 rounded-2xl px-5 py-3 self-start sm:self-auto">
+            <div class="text-center">
+              <div id="result-score" class="text-3xl sm:text-4xl font-extrabold text-blue-600 tabular-nums">0.00</div>
+              <div class="text-[11px] font-semibold text-slate-500 uppercase">Thang điểm 10</div>
+            </div>
+            <div class="h-10 w-px bg-slate-200"></div>
+            <div class="text-sm space-y-0.5">
+              <div class="font-semibold text-slate-900"><span id="result-correct-ratio"></span> câu đúng</div>
+              <div id="result-duration-text" class="text-xs text-slate-500"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 100% Congratulations Banner (AC-03.4) -->
+        <div
+          id="result-perfect-banner"
+          class="hidden rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900 text-sm font-medium"
+        >
+          Xuất sắc! Bạn đã trả lời đúng 100% các câu hỏi trong lượt thi này.
+        </div>
+
+        <!-- Result Actions -->
+        <div class="flex flex-col sm:flex-row flex-wrap gap-3">
+          <button
+            id="btn-retry-wrong"
+            type="button"
+            class="hidden px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Ôn lại các câu sai
+          </button>
+          <button
+            id="btn-retake-full"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Làm lại toàn bộ đề
+          </button>
+          <button
+            id="btn-result-home"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold transition"
+          >
+            Về trang chủ
+          </button>
+        </div>
+      </div>
+
+      <!-- Review Filter Tabs -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h3 class="text-base sm:text-lg font-bold text-slate-900">Chi tiết đáp án &amp; giải thích</h3>
+        <div class="inline-flex rounded-xl bg-slate-200/70 p-1">
+          <button type="button" data-filter="all" class="result-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm">
+            Tất cả
+          </button>
+          <button type="button" data-filter="wrong" class="result-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900">
+            Câu sai
+          </button>
+          <button type="button" data-filter="correct" class="result-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900">
+            Câu đúng
+          </button>
+        </div>
+      </div>
+
+      <div id="result-details-container" class="space-y-4"></div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-200 bg-white py-4 mt-10">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 text-center text-xs text-slate-500">
+      QuizPrep MVP · Ôn thi Trắc nghiệm Trực tuyến
+    </div>
+  </footer>
+
+  <!-- Confirmation Modal (AC-02.4) -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-slate-200 space-y-4">
+      <h3 id="modal-title" class="text-lg font-bold text-slate-900">Xác nhận nộp bài</h3>
+      <p id="modal-message" class="text-sm text-slate-600 leading-relaxed"></p>
+      <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
+        <button
+          id="modal-cancel-btn"
+          type="button"
+          class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition"
+        >
+          Quay lại làm tiếp
+        </button>
+        <button
+          id="modal-confirm-btn"
+          type="button"
+          class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition"
+        >
+          Vẫn nộp bài
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
