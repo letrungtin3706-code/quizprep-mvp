@@ -117,3 +117,54 @@ class AttemptResultResponse(BaseModel):
     wrong_question_ids: list[int]
     details: list[QuestionResultDetail]
     created_at: datetime
+
+
+class CheckAnswerRequest(BaseModel):
+    """Request payload for checking a single question in Practice Mode."""
+
+    question_id: int
+    selected: list[str] = Field(default_factory=list)
+
+    @field_validator("selected", mode="before")
+    @classmethod
+    def normalize_selected(cls, value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            items = [c.strip().upper() for c in value.split(",") if c.strip()]
+        elif isinstance(value, list):
+            items = [str(c).strip().upper() for c in value if str(c).strip()]
+        else:
+            raise ValueError("selected must be a list of option keys.")
+        return sorted(set(items))
+
+
+class CheckAnswerResponse(BaseModel):
+    """Immediate feedback payload for Practice Mode check-answer."""
+
+    is_correct: bool
+    correct_answers: list[str]
+    explanation: Optional[str] = None
+
+
+class StudyQuestionItem(BaseModel):
+    """Question schema including correct_answers and explanation for Study Mode (Flashcard / Practice)."""
+
+    id: int
+    order_index: int
+    content: str
+    options_json: dict[str, str]
+    question_type: Literal["single", "multiple"]
+    correct_answers: list[str]
+    explanation: Optional[str] = None
+
+
+class ExamStudyResponse(BaseModel):
+    """Response payload for GET /api/exams/{exam_id}/study."""
+
+    id: int
+    title: str
+    description: Optional[str] = None
+    total_questions: int
+    study_count: int
+    questions: list[StudyQuestionItem]

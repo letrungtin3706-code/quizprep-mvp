@@ -21,3 +21,37 @@ html {
   background-color: #cbd5e1;
   border-radius: 9999px;
 }
+
+/* 3D Flashcard flip (variable-height safe via CSS Grid overlap) */
+.flashcard-scene {
+  perspective: 1200px;
+}
+
+.flashcard-inner {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.flashcard-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flashcard-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flashcard-back {
+  transform: rotateY(180deg);
+  pointer-events: none;
+}
+
+.flashcard-inner.is-flipped .flashcard-front {
+  pointer-events: none;
+}
+
+.flashcard-inner.is-flipped .flashcard-back {
+  pointer-events: auto;
+}

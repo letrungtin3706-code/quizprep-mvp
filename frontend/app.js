@@ -16,7 +16,12 @@
   const state = {
     exams: [],
     selectedExamSummary: null,
+    configMode: "exam", // "exam" | "study"
+    studyStyle: "practice", // "practice" | "flashcard"
+    studyLimit: null, // null (all) | 10 | 20 | 30
     activeSession: null, // { examId, examTitle, mode, questions, answers, remainingSeconds, totalDurationSeconds, shuffle, locked }
+    practiceSession: null, // { examId, examTitle, questions, currentIndex, selected, checkedResult, correctCount }
+    flashcardSession: null, // { examId, examTitle, allCards, cards, currentIndex, isFlipped, knownIds, unknownCards }
     timerInterval: null,
     isSubmitting: false,
     lastResult: null,
@@ -25,6 +30,7 @@
     uploadMode: "file", // "file" | "text"
     selectedFile: null,
     modalConfirmCallback: null,
+    currentView: "view-home",
   };
 
   // ==================== DOM HELPERS (BRule-03: Strict textContent, zero innerHTML) ====================
@@ -44,9 +50,12 @@
   }
 
   function showView(viewId) {
-    ["view-home", "view-config", "view-exam", "view-result"].forEach((id) => {
-      $(id).classList.toggle("hidden", id !== viewId);
-    });
+    state.currentView = viewId;
+    ["view-home", "view-config", "view-exam", "view-result", "view-practice", "view-flashcard"].forEach(
+      (id) => {
+        $(id).classList.toggle("hidden", id !== viewId);
+      }
+    );
     $("nav-home-btn").classList.toggle("hidden", viewId === "view-home");
     $("nav-home-btn").classList.toggle("inline-flex", viewId !== "view-home");
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -374,9 +383,68 @@
     }
   }
 
-  // ==================== CONFIG VIEW (FR-02 / AC-02.1) ====================
+  // ==================== CONFIG VIEW (FR-02 / AC-02.1 + v1.1 Study Mode) ====================
+  function setConfigModeTab(mode) {
+    state.configMode = mode;
+    const isExam = mode === "exam";
+    $("panel-config-exam").classList.toggle("hidden", !isExam);
+    $("panel-config-study").classList.toggle("hidden", isExam);
+
+    $("tab-mode-exam").className = isExam
+      ? "px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition"
+      : "px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition";
+    $("tab-mode-study").className = !isExam
+      ? "px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition"
+      : "px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition";
+  }
+
+  function setStudyStyle(style) {
+    state.studyStyle = style;
+    const isPractice = style === "practice";
+    $("study-style-practice").className = isPractice
+      ? "p-4 rounded-xl border-2 border-blue-600 bg-blue-50/60 text-left space-y-1 transition"
+      : "p-4 rounded-xl border-2 border-slate-200 bg-white hover:border-slate-300 text-left space-y-1 transition";
+    $("study-style-flashcard").className = !isPractice
+      ? "p-4 rounded-xl border-2 border-indigo-600 bg-indigo-50/60 text-left space-y-1 transition"
+      : "p-4 rounded-xl border-2 border-slate-200 bg-white hover:border-slate-300 text-left space-y-1 transition";
+  }
+
+  function renderStudyLimitChips(totalQuestions) {
+    const container = $("study-limit-chips");
+    clearChildren(container);
+
+    const options = [{ label: `Toàn bộ (${totalQuestions} câu)`, value: null }];
+    [10, 20, 30].forEach((n) => {
+      if (n < totalQuestions) {
+        options.push({ label: `Ngẫu nhiên ${n} câu`, value: n });
+      }
+    });
+
+    if (state.studyLimit !== null && state.studyLimit >= totalQuestions) {
+      state.studyLimit = null;
+    }
+
+    options.forEach((opt) => {
+      const active = state.studyLimit === opt.value;
+      const btn = el(
+        "button",
+        active
+          ? "px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-900 transition"
+          : "px-3.5 py-1.5 rounded-lg text-xs font-medium bg-white text-slate-700 border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition",
+        opt.label
+      );
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        state.studyLimit = opt.value;
+        renderStudyLimitChips(totalQuestions);
+      });
+      container.appendChild(btn);
+    });
+  }
+
   function openExamConfig(examSummary) {
     state.selectedExamSummary = examSummary;
+    state.studyLimit = null;
     $("config-total-badge").textContent = `${examSummary.total_questions} câu hỏi`;
     $("config-exam-title").textContent = examSummary.title;
     $("config-exam-desc").textContent =
@@ -385,6 +453,11 @@
     const suggestedMinutes = Math.max(10, Math.min(60, Math.ceil(examSummary.total_questions * 0.75)));
     $("config-duration").value = String(suggestedMinutes);
     $("config-error").classList.add("hidden");
+    $("study-config-error").classList.add("hidden");
+    $("study-shuffle").checked = true;
+    setConfigModeTab("exam");
+    setStudyStyle("practice");
+    renderStudyLimitChips(examSummary.total_questions);
     showView("view-config");
   }
 
@@ -1058,10 +1131,370 @@
     );
   }
 
+  // ==================== STUDY MODE: PRACTICE & FLASHCARD (v1.1) ====================
+  async function startStudySession() {
+    if (!state.selectedExamSummary) return;
+    const startBtn = $("btn-start-study");
+    const errBox = $("study-config-error");
+    errBox.classList.add("hidden");
+    startBtn.disabled = true;
+    startBtn.textContent = "Đang chuẩn bị nội dung học...";
+
+    const shuffle = $("study-shuffle").checked;
+    const params = new URLSearchParams({ shuffle: String(shuffle) });
+    if (state.studyLimit !== null) {
+      params.set("limit", String(state.studyLimit));
+    }
+
+    try {
+      const data = await apiFetch(`/api/exams/${state.selectedExamSummary.id}/study?${params.toString()}`);
+      if (!data.questions || data.questions.length === 0) {
+        errBox.textContent = "Bộ đề này chưa có câu hỏi nào để học.";
+        errBox.classList.remove("hidden");
+        return;
+      }
+
+      if (state.studyStyle === "practice") {
+        beginPracticeSession(data.id, data.title, data.questions);
+      } else {
+        beginFlashcardSession(data.id, data.title, data.questions);
+      }
+    } catch (err) {
+      errBox.textContent = `Không thể tải chế độ học: ${err.message}`;
+      errBox.classList.remove("hidden");
+    } finally {
+      startBtn.disabled = false;
+      startBtn.textContent = "Bắt đầu học ngay";
+    }
+  }
+
+  // ----- Practice Mode -----
+  function beginPracticeSession(examId, examTitle, questions) {
+    state.practiceSession = {
+      examId,
+      examTitle,
+      questions,
+      currentIndex: 0,
+      selected: new Set(),
+      checkedResult: null,
+      correctCount: 0,
+    };
+    $("practice-exam-title").textContent = examTitle;
+    $("practice-card").classList.remove("hidden");
+    $("practice-summary").classList.add("hidden");
+    renderCurrentPracticeQuestion();
+    showView("view-practice");
+  }
+
+  function renderCurrentPracticeQuestion() {
+    const ps = state.practiceSession;
+    if (!ps) return;
+    const total = ps.questions.length;
+    const q = ps.questions[ps.currentIndex];
+    const isMultiple = q.question_type === "multiple";
+
+    $("practice-progress-label").textContent = `Câu ${ps.currentIndex + 1} / ${total}`;
+    $("practice-score-label").textContent = `Đúng: ${ps.correctCount}`;
+    const pct = Math.round(((ps.currentIndex + (ps.checkedResult ? 1 : 0)) / total) * 100);
+    $("practice-progress-bar").style.width = `${pct}%`;
+
+    $("practice-q-badge").textContent = `Câu ${ps.currentIndex + 1} (Gốc #${q.order_index})`;
+    $("practice-q-type").textContent = isMultiple ? "Chọn nhiều đáp án" : "Chọn 1 đáp án";
+
+    const qBody = $("practice-q-body");
+    clearChildren(qBody);
+    renderQuestionBody(qBody, q.content);
+
+    $("practice-error").classList.add("hidden");
+
+    const feedbackBox = $("practice-feedback");
+    const expBox = $("practice-explanation-box");
+    const checkBtn = $("btn-practice-check");
+    const nextBtn = $("btn-practice-next");
+
+    if (ps.checkedResult) {
+      feedbackBox.classList.remove("hidden", "bg-emerald-50", "border-emerald-200", "text-emerald-900", "bg-rose-50", "border-rose-200", "text-rose-900");
+      if (ps.checkedResult.is_correct) {
+        feedbackBox.classList.add("bg-emerald-50", "border-emerald-200", "text-emerald-900");
+        $("practice-feedback-title").textContent = "Chính xác! Tuyệt vời.";
+      } else {
+        feedbackBox.classList.add("bg-rose-50", "border-rose-200", "text-rose-900");
+        $("practice-feedback-title").textContent = `Chưa chính xác. Đáp án đúng là: ${ps.checkedResult.correct_answers.join(", ")}`;
+      }
+      if (ps.checkedResult.explanation) {
+        $("practice-explanation-text").textContent = ps.checkedResult.explanation;
+        expBox.classList.remove("hidden");
+      } else {
+        expBox.classList.add("hidden");
+      }
+      checkBtn.classList.add("hidden");
+      nextBtn.classList.remove("hidden");
+      nextBtn.textContent = ps.currentIndex + 1 >= total ? "Xem tổng kết phiên học" : "Câu tiếp theo →";
+    } else {
+      feedbackBox.classList.add("hidden");
+      expBox.classList.add("hidden");
+      checkBtn.classList.remove("hidden");
+      checkBtn.disabled = ps.selected.size === 0;
+      nextBtn.classList.add("hidden");
+    }
+
+    // Render options
+    const optsWrap = $("practice-options");
+    clearChildren(optsWrap);
+    const correctSet = new Set(ps.checkedResult ? ps.checkedResult.correct_answers : []);
+    const optKeys = Object.keys(q.options_json || {}).sort();
+
+    optKeys.forEach((optKey) => {
+      const isSelected = ps.selected.has(optKey);
+      const isChecked = Boolean(ps.checkedResult);
+      const isCorrectOpt = correctSet.has(optKey);
+
+      let cardStyle = "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50";
+      let badgeText = "";
+      let badgeClass = "";
+
+      if (isChecked) {
+        if (isCorrectOpt) {
+          cardStyle = "bg-emerald-50 border-emerald-500 text-emerald-950";
+          badgeText = isSelected ? "Bạn chọn đúng" : "Đáp án đúng";
+          badgeClass = "bg-emerald-600 text-white";
+        } else if (isSelected) {
+          cardStyle = "bg-rose-50 border-rose-400 text-rose-950";
+          badgeText = "Bạn chọn sai";
+          badgeClass = "bg-rose-600 text-white";
+        } else {
+          cardStyle = "bg-slate-50/60 border-slate-200 text-slate-600";
+        }
+      } else if (isSelected) {
+        cardStyle = "bg-blue-50/70 border-blue-500 ring-1 ring-blue-500";
+      }
+
+      const label = el(
+        "label",
+        `flex items-start justify-between gap-3 p-3.5 rounded-xl border transition min-h-[48px] ${
+          isChecked ? "cursor-default" : "cursor-pointer"
+        } ${cardStyle}`
+      );
+
+      const left = el("div", "flex items-start gap-3 min-w-0");
+      const input = document.createElement("input");
+      input.type = isMultiple ? "checkbox" : "radio";
+      input.name = "practice_option";
+      input.value = optKey;
+      input.checked = isSelected;
+      input.disabled = isChecked;
+      input.className = "mt-0.5 w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 shrink-0";
+
+      input.addEventListener("change", () => {
+        if (ps.checkedResult) return;
+        if (isMultiple) {
+          if (input.checked) ps.selected.add(optKey);
+          else ps.selected.delete(optKey);
+        } else {
+          ps.selected = new Set([optKey]);
+        }
+        renderCurrentPracticeQuestion();
+      });
+
+      left.appendChild(input);
+      left.appendChild(el("span", "font-bold text-xs sm:text-sm text-slate-700 shrink-0 mt-0.5", `${optKey}.`));
+      left.appendChild(
+        el("span", "text-sm leading-relaxed whitespace-pre-wrap break-anywhere", q.options_json[optKey])
+      );
+      label.appendChild(left);
+
+      if (badgeText) {
+        label.appendChild(
+          el("span", `px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 self-start sm:self-center ${badgeClass}`, badgeText)
+        );
+      }
+
+      optsWrap.appendChild(label);
+    });
+  }
+
+  async function checkPracticeAnswer() {
+    const ps = state.practiceSession;
+    if (!ps || ps.checkedResult || ps.selected.size === 0) return;
+
+    const q = ps.questions[ps.currentIndex];
+    const checkBtn = $("btn-practice-check");
+    const errBox = $("practice-error");
+    errBox.classList.add("hidden");
+    checkBtn.disabled = true;
+    checkBtn.textContent = "Đang kiểm tra...";
+
+    try {
+      const result = await apiFetch(`/api/exams/${ps.examId}/check-answer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question_id: q.id,
+          selected: Array.from(ps.selected),
+        }),
+      });
+      ps.checkedResult = result;
+      if (result.is_correct) {
+        ps.correctCount += 1;
+      }
+      renderCurrentPracticeQuestion();
+    } catch (err) {
+      errBox.textContent = `Không thể kiểm tra đáp án: ${err.message}`;
+      errBox.classList.remove("hidden");
+      checkBtn.disabled = false;
+    } finally {
+      checkBtn.textContent = "Kiểm tra";
+    }
+  }
+
+  function nextPracticeQuestion() {
+    const ps = state.practiceSession;
+    if (!ps) return;
+    if (ps.currentIndex + 1 >= ps.questions.length) {
+      $("practice-card").classList.add("hidden");
+      $("practice-summary").classList.remove("hidden");
+      const total = ps.questions.length;
+      const pct = total > 0 ? Math.round((ps.correctCount / total) * 100) : 0;
+      $("practice-summary-score").textContent = `${ps.correctCount} / ${total} câu đúng`;
+      $("practice-summary-sub").textContent = `Tỷ lệ chính xác: ${pct}% trong lượt luyện tập vừa rồi.`;
+      $("practice-progress-bar").style.width = "100%";
+      return;
+    }
+    ps.currentIndex += 1;
+    ps.selected = new Set();
+    ps.checkedResult = null;
+    renderCurrentPracticeQuestion();
+  }
+
+  // ----- Flashcard Mode -----
+  function beginFlashcardSession(examId, examTitle, cards, allCardsOverride = null) {
+    state.flashcardSession = {
+      examId,
+      examTitle,
+      allCards: allCardsOverride || cards,
+      cards,
+      currentIndex: 0,
+      isFlipped: false,
+      knownCount: 0,
+      unknownCards: [],
+    };
+    $("flashcard-exam-title").textContent = examTitle;
+    $("flashcard-stage").classList.remove("hidden");
+    $("flashcard-summary").classList.add("hidden");
+    renderCurrentFlashcard();
+    showView("view-flashcard");
+  }
+
+  function renderCurrentFlashcard() {
+    const fc = state.flashcardSession;
+    if (!fc) return;
+    const total = fc.cards.length;
+    const card = fc.cards[fc.currentIndex];
+
+    $("flashcard-progress-label").textContent = `Thẻ ${fc.currentIndex + 1} / ${total}`;
+    $("flashcard-known-label").textContent = `Đã nhớ: ${fc.knownCount}`;
+    $("flashcard-unknown-label").textContent = `Chưa nhớ: ${fc.unknownCards.length}`;
+    $("flashcard-progress-bar").style.width = `${Math.round((fc.currentIndex / total) * 100)}%`;
+
+    $("flashcard-inner").classList.toggle("is-flipped", fc.isFlipped);
+
+    // Front face
+    $("fc-front-badge").textContent = `Thẻ ${fc.currentIndex + 1} / ${total}`;
+    const frontBody = $("fc-front-body");
+    clearChildren(frontBody);
+    renderQuestionBody(frontBody, card.content);
+
+    const frontOpts = $("fc-front-options");
+    clearChildren(frontOpts);
+    const optKeys = Object.keys(card.options_json || {}).sort();
+    optKeys.forEach((optKey) => {
+      const optRow = el(
+        "div",
+        "flex items-start gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-700"
+      );
+      optRow.appendChild(el("span", "font-bold shrink-0", `${optKey}.`));
+      optRow.appendChild(
+        el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", card.options_json[optKey])
+      );
+      frontOpts.appendChild(optRow);
+    });
+
+    // Back face
+    const firstPromptLine = String(card.content || "").split("\n")[0] || "";
+    $("fc-back-prompt").textContent = firstPromptLine;
+
+    const backAnswers = $("fc-back-answers");
+    clearChildren(backAnswers);
+    (card.correct_answers || []).forEach((ansKey) => {
+      const ansText = (card.options_json && card.options_json[ansKey]) || "";
+      const pill = el(
+        "div",
+        "flex items-start gap-2.5 p-3.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 text-sm"
+      );
+      pill.appendChild(el("span", "font-extrabold text-emerald-300 shrink-0", `${ansKey}.`));
+      pill.appendChild(el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", ansText));
+      backAnswers.appendChild(pill);
+    });
+
+    const expWrap = $("fc-back-explanation");
+    if (card.explanation) {
+      $("fc-back-exp-text").textContent = card.explanation;
+      expWrap.classList.remove("hidden");
+    } else {
+      expWrap.classList.add("hidden");
+    }
+  }
+
+  function flipFlashcard() {
+    const fc = state.flashcardSession;
+    if (!fc || state.currentView !== "view-flashcard" || !$("flashcard-summary").classList.contains("hidden")) {
+      return;
+    }
+    fc.isFlipped = !fc.isFlipped;
+    $("flashcard-inner").classList.toggle("is-flipped", fc.isFlipped);
+  }
+
+  function rateFlashcard(known) {
+    const fc = state.flashcardSession;
+    if (!fc) return;
+    const currentCard = fc.cards[fc.currentIndex];
+    if (known) {
+      fc.knownCount += 1;
+    } else {
+      fc.unknownCards.push(currentCard);
+    }
+
+    if (fc.currentIndex + 1 >= fc.cards.length) {
+      $("flashcard-stage").classList.add("hidden");
+      $("flashcard-summary").classList.remove("hidden");
+      $("flashcard-progress-bar").style.width = "100%";
+      $("flashcard-known-label").textContent = `Đã nhớ: ${fc.knownCount}`;
+      $("flashcard-unknown-label").textContent = `Chưa nhớ: ${fc.unknownCards.length}`;
+
+      $("fc-summary-title").textContent = `Đã nhớ ${fc.knownCount} / ${fc.cards.length} thẻ`;
+      const retryBtn = $("btn-fc-retry-unknown");
+      if (fc.unknownCards.length > 0) {
+        $("fc-summary-sub").textContent = `Còn ${fc.unknownCards.length} thẻ chưa nhớ. Bạn có thể bấm nút bên dưới để ôn lại ngay.`;
+        retryBtn.textContent = `Ôn lại các thẻ chưa nhớ (${fc.unknownCards.length} thẻ)`;
+        retryBtn.classList.remove("hidden");
+      } else {
+        $("fc-summary-sub").textContent = "Tuyệt vời! Bạn đã ghi nhớ toàn bộ các thẻ trong lượt học này.";
+        retryBtn.classList.add("hidden");
+      }
+      return;
+    }
+
+    fc.currentIndex += 1;
+    fc.isFlipped = false;
+    renderCurrentFlashcard();
+  }
+
   // ==================== NAVIGATION & EVENTS ====================
   function goHome() {
     stopTimer();
     state.activeSession = null;
+    state.practiceSession = null;
+    state.flashcardSession = null;
     updateHomeDraftBanner();
     showView("view-home");
   }
@@ -1113,12 +1546,81 @@
 
     // Config view
     $("btn-config-back").addEventListener("click", goHome);
+    $("tab-mode-exam").addEventListener("click", () => setConfigModeTab("exam"));
+    $("tab-mode-study").addEventListener("click", () => setConfigModeTab("study"));
+    $("study-style-practice").addEventListener("click", () => setStudyStyle("practice"));
+    $("study-style-flashcard").addEventListener("click", () => setStudyStyle("flashcard"));
+    $("btn-start-study").addEventListener("click", startStudySession);
     document.querySelectorAll(".duration-preset").forEach((btn) => {
       btn.addEventListener("click", () => {
         $("config-duration").value = btn.dataset.minutes;
       });
     });
     $("btn-start-exam").addEventListener("click", startNewExamSession);
+
+    // Practice view (v1.1)
+    $("btn-practice-exit").addEventListener("click", () => {
+      if (state.selectedExamSummary) openExamConfig(state.selectedExamSummary);
+      else goHome();
+    });
+    $("btn-practice-check").addEventListener("click", checkPracticeAnswer);
+    $("btn-practice-next").addEventListener("click", nextPracticeQuestion);
+    $("btn-practice-restart").addEventListener("click", () => {
+      if (state.practiceSession) {
+        beginPracticeSession(
+          state.practiceSession.examId,
+          state.practiceSession.examTitle,
+          shuffleArray(state.practiceSession.questions)
+        );
+      }
+    });
+    $("btn-practice-config").addEventListener("click", () => {
+      if (state.selectedExamSummary) openExamConfig(state.selectedExamSummary);
+      else goHome();
+    });
+    $("btn-practice-home").addEventListener("click", goHome);
+
+    // Flashcard view (v1.1)
+    $("btn-flashcard-exit").addEventListener("click", () => {
+      if (state.selectedExamSummary) openExamConfig(state.selectedExamSummary);
+      else goHome();
+    });
+    $("flashcard-scene").addEventListener("click", flipFlashcard);
+    $("btn-fc-flip").addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      flipFlashcard();
+    });
+    $("btn-fc-unknown").addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      rateFlashcard(false);
+    });
+    $("btn-fc-known").addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      rateFlashcard(true);
+    });
+    $("btn-fc-retry-unknown").addEventListener("click", () => {
+      const fc = state.flashcardSession;
+      if (fc && fc.unknownCards.length > 0) {
+        beginFlashcardSession(fc.examId, fc.examTitle, fc.unknownCards.slice(), fc.allCards);
+      }
+    });
+    $("btn-fc-restart").addEventListener("click", () => {
+      const fc = state.flashcardSession;
+      if (fc) {
+        beginFlashcardSession(fc.examId, fc.examTitle, fc.allCards.slice(), fc.allCards);
+      }
+    });
+    $("btn-fc-home").addEventListener("click", goHome);
+
+    document.addEventListener("keydown", (e) => {
+      if (state.currentView !== "view-flashcard") return;
+      if (e.code === "Space" && !$("flashcard-stage").classList.contains("hidden")) {
+        const tag = (e.target && e.target.tagName) || "";
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+        e.preventDefault();
+        flipFlashcard();
+      }
+    });
 
     // Exam view
     $("btn-submit-exam").addEventListener("click", requestManualSubmit);

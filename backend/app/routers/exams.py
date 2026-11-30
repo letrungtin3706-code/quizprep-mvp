@@ -1,7 +1,8 @@
 from pathlib import Path
+import random
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
@@ -10,11 +11,15 @@ from app.models import Attempt, Exam, Question
 from app.parser import ParsedExam, parse_docx_bytes, parse_text
 from app.schemas import (
     AttemptResultResponse,
+    CheckAnswerRequest,
+    CheckAnswerResponse,
     ExamDetailResponse,
+    ExamStudyResponse,
     ExamSubmitRequest,
     ExamSummary,
     ExamUploadResponse,
     QuestionResultDetail,
+    StudyQuestionItem,
     UploadedExamItem,
 )
 from app.seed import SAMPLE_DOCX_PATH, save_parsed_exams
@@ -294,3 +299,86 @@ def get_attempt_detail(attempt_id: int, db: Session = Depends(get_db)):
         )
 
     return _build_attempt_response(attempt, attempt.exam)
+
+
+@router.post("/exams/{exam_id}/check-answer", response_model=CheckAnswerResponse)
+def check_single_answer(
+    exam_id: int,
+    payload: CheckAnswerRequest,
+    db: Session = Depends(get_db),
+):
+    """Immediately verify one question's selected answers for Practice Mode."""
+    question = (
+        db.query(Question)
+        .filter(Question.id == payload.question_id, Question.exam_id == exam_id)
+        .first()
+    )
+    if question is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy câu hỏi thuộc bộ đề này.",
+        )
+
+    correct_answers = sorted(
+        {str(a).strip().upper() for a in (question.correct_answers_json or [])}
+    )
+    user_selected = sorted({str(a).strip().upper() for a in payload.selected if str(a).strip()})
+    is_correct = bool(correct_answers) and (user_selected == correct_answers)
+
+    return CheckAnswerResponse(
+        is_correct=is_correct,
+        correct_answers=correct_answers,
+        explanation=question.explanation,
+    )
+
+
+@router.get("/exams/{exam_id}/study", response_model=ExamStudyResponse)
+def get_exam_study_materials(
+    exam_id: int,
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    shuffle: bool = Query(default=True),
+    db: Session = Depends(get_db),
+):
+    """Return questions with correct_answers and explanation for Study Mode (Flashcard / Practice)."""
+    exam = (
+        db.query(Exam)
+        .options(joinedload(Exam.questions))
+        .filter(Exam.id == exam_id)
+        .first()
+    )
+    if exam is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy bộ đề thi.",
+        )
+
+    pool = sorted(exam.questions, key=lambda q: q.order_index)
+    if shuffle:
+        pool = list(pool)
+        random.shuffle(pool)
+    if limit is not None:
+        pool = pool[:limit]
+
+    items = [
+        StudyQuestionItem(
+            id=q.id,
+            order_index=q.order_index,
+            content=q.content,
+            options_json=q.options_json,
+            question_type=q.question_type,  # type: ignore[arg-type]
+            correct_answers=sorted(
+                {str(a).strip().upper() for a in (q.correct_answers_json or [])}
+            ),
+            explanation=q.explanation,
+        )
+        for q in pool
+    ]
+
+    return ExamStudyResponse(
+        id=exam.id,
+        title=exam.title,
+        description=exam.description,
+        total_questions=len(exam.questions),
+        study_count=len(items),
+        questions=items,
+    )

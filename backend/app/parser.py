@@ -11,8 +11,9 @@ from docx.text.paragraph import Paragraph
 
 SECTION_HEADER_RE = re.compile(r"^(?:PHẦN|Phần)\s+\d+\s*[:\.\-]?\s*.*$", re.IGNORECASE)
 QUESTION_START_RE = re.compile(r"^Câu\s+(\d+)\s*[:\.]\s*(.*)$", re.IGNORECASE)
-OPTION_LINE_RE = re.compile(r"^([A-F])[\.\)]\s*(.+)$")
-OPTION_SPLIT_RE = re.compile(r"(?:\t+|\s{2,})(?=[A-F][\.\)]\s*)")
+OPTION_LINE_RE = re.compile(r"^(\*?)([A-F])(\*?)[\.\)]\s*(.+)$")
+OPTION_SPLIT_RE = re.compile(r"(?:\t+|\s{2,})(?=\*?[A-F]\*?[\.\)]\s*)")
+INLINE_ANSWER_RE = re.compile(r"^Đáp\s+án(?:\s+đúng)?\s*[:\-]\s*(.+)$", re.IGNORECASE)
 ANSWER_HEADER_RE = re.compile(r"^(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN)\b", re.IGNORECASE)
 EXPLANATION_HEADER_RE = re.compile(
     r"^(?:Lưu\s+ý\s+đối\s+chiếu|Lưu\s+ý|Giải\s+thích)\b", re.IGNORECASE
@@ -49,10 +50,36 @@ class ParsedExam:
 
 
 @dataclass
+class _StyledSpan:
+    start: int
+    end: int
+    underline: bool = False
+    color_or_hl: bool = False
+    bold: bool = False
+
+
+@dataclass
+class _LineBlock:
+    text: str
+    spans: list[_StyledSpan] = field(default_factory=list)
+
+
+@dataclass
+class _OptionStyleFlags:
+    underline: bool = False
+    color_or_hl: bool = False
+    bold: bool = False
+    content_bold: bool = False
+
+
+@dataclass
 class _DraftQuestion:
     q_num: int
     content_lines: list[str] = field(default_factory=list)
     options: dict[str, str] = field(default_factory=dict)
+    option_styles: dict[str, _OptionStyleFlags] = field(default_factory=dict)
+    star_answers: list[str] = field(default_factory=list)
+    inline_answers: list[str] = field(default_factory=list)
     last_option_key: Optional[str] = None
 
 
@@ -85,16 +112,67 @@ def normalize_answer_tokens(raw_answer: str) -> list[str]:
     return sorted(letters)
 
 
+def _run_style_flags(run) -> tuple[bool, bool, bool]:
+    """Extract (underline, color_or_highlight, bold) from a python-docx Run."""
+    underline = bool(run.underline)
+    highlight = run.font.highlight_color is not None
+    non_black_color = False
+    if run.font.color is not None and run.font.color.rgb is not None:
+        rgb_hex = str(run.font.color.rgb).strip().upper()
+        if rgb_hex and rgb_hex not in ("000000", "AUTO"):
+            non_black_color = True
+    bold = bool(run.bold)
+    return underline, (highlight or non_black_color), bold
+
+
+def _extract_paragraph_line_blocks(para: Paragraph) -> list[_LineBlock]:
+    """Split a docx Paragraph into logical _LineBlock items while preserving run style offsets."""
+    lines: list[_LineBlock] = []
+    cur_text_parts: list[str] = []
+    cur_spans: list[_StyledSpan] = []
+    cur_len = 0
+
+    for run in para.runs:
+        r_text = run.text or ""
+        if not r_text:
+            continue
+        underline, color_or_hl, bold = _run_style_flags(run)
+        parts = r_text.split("\n")
+        for idx, part in enumerate(parts):
+            if idx > 0:
+                lines.append(_LineBlock(text="".join(cur_text_parts), spans=cur_spans))
+                cur_text_parts = []
+                cur_spans = []
+                cur_len = 0
+            if part:
+                start = cur_len
+                end = start + len(part)
+                cur_text_parts.append(part)
+                if underline or color_or_hl or bold:
+                    cur_spans.append(
+                        _StyledSpan(
+                            start=start,
+                            end=end,
+                            underline=underline,
+                            color_or_hl=color_or_hl,
+                            bold=bold,
+                        )
+                    )
+                cur_len = end
+
+    lines.append(_LineBlock(text="".join(cur_text_parts), spans=cur_spans))
+    return lines
+
+
 def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
-    """Extract paragraphs and tables in exact document order from a .docx payload."""
+    """Extract styled line blocks and tables in exact document order from a .docx payload."""
     doc = Document(BytesIO(data))
     blocks: list[tuple[str, object]] = []
     for child in doc.element.body:
         if isinstance(child, CT_P):
             para = Paragraph(child, doc)
-            text = para.text
-            for line in text.splitlines():
-                blocks.append(("line", line))
+            for line_block in _extract_paragraph_line_blocks(para):
+                blocks.append(("line", line_block))
         elif isinstance(child, CT_Tbl):
             table = Table(child, doc)
             rows: list[list[str]] = []
@@ -105,9 +183,9 @@ def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
 
 
 def _extract_text_blocks(text: str) -> list[tuple[str, object]]:
-    """Convert raw plain text into line blocks."""
+    """Convert raw plain text into unstyled _LineBlock blocks."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    return [("line", line) for line in normalized.split("\n")]
+    return [("line", _LineBlock(text=line)) for line in normalized.split("\n")]
 
 
 def _parse_answer_table_rows(rows: list[list[str]], answers_map: dict[int, list[str]]) -> None:
@@ -149,25 +227,133 @@ def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> Non
             answers_map[int(q_str)] = normalized
 
 
-def _parse_option_segments(line: str) -> list[tuple[str, str]]:
-    """Split a line starting with an option marker into (key, text) pairs."""
-    segments = OPTION_SPLIT_RE.split(line.strip())
-    parsed: list[tuple[str, str]] = []
-    for seg in segments:
-        seg_clean = seg.strip()
+def _collect_span_flags(
+    line_block: _LineBlock,
+    seg_start: int,
+    seg_end: int,
+    content_start: Optional[int] = None,
+) -> _OptionStyleFlags:
+    """Aggregate style flags for non-whitespace characters inside [seg_start, seg_end)."""
+    flags = _OptionStyleFlags()
+    raw = line_block.text
+    for span in line_block.spans:
+        ov_start = max(seg_start, span.start)
+        ov_end = min(seg_end, span.end)
+        if ov_start >= ov_end:
+            continue
+        if not any(not ch.isspace() for ch in raw[ov_start:ov_end]):
+            continue
+        if span.underline:
+            flags.underline = True
+        if span.color_or_hl:
+            flags.color_or_hl = True
+        if span.bold:
+            flags.bold = True
+            if content_start is not None:
+                c_start = max(content_start, span.start)
+                if c_start < ov_end and any(not ch.isspace() for ch in raw[c_start:ov_end]):
+                    flags.content_bold = True
+    return flags
+
+
+def _parse_option_segments(
+    line_block: _LineBlock,
+) -> list[tuple[str, str, bool, _OptionStyleFlags]]:
+    """Split a line into (key, clean_text, has_star, style_flags) option tuples."""
+    raw = line_block.text
+    stripped = raw.strip()
+    if not stripped:
+        return []
+
+    leading_offset = len(raw) - len(raw.lstrip())
+    split_matches = list(OPTION_SPLIT_RE.finditer(stripped))
+
+    boundaries: list[tuple[int, int]] = []
+    pos = 0
+    for m in split_matches:
+        boundaries.append((pos, m.start()))
+        pos = m.end()
+    boundaries.append((pos, len(stripped)))
+
+    parsed: list[tuple[str, str, bool, _OptionStyleFlags]] = []
+    for rel_start, rel_end in boundaries:
+        seg_raw = stripped[rel_start:rel_end]
+        seg_clean = seg_raw.strip()
         match = OPTION_LINE_RE.match(seg_clean)
-        if match:
-            parsed.append((match.group(1).upper(), match.group(2).strip()))
+        if not match:
+            continue
+
+        has_star = bool(match.group(1) or match.group(3))
+        opt_key = match.group(2).upper()
+        opt_text = match.group(4).strip()
+
+        seg_abs_start = leading_offset + rel_start + (len(seg_raw) - len(seg_raw.lstrip()))
+        seg_abs_end = leading_offset + rel_start + len(seg_raw.rstrip())
+        content_abs_start = seg_abs_start + match.start(4)
+
+        style_flags = _collect_span_flags(
+            line_block,
+            seg_start=seg_abs_start,
+            seg_end=seg_abs_end,
+            content_start=content_abs_start,
+        )
+        parsed.append((opt_key, opt_text, has_star, style_flags))
+
     return parsed
 
 
+def _detect_docx_style_answers(draft: _DraftQuestion) -> list[str]:
+    """Detect highlighted answer(s) from docx run styles per Azota priority rules."""
+    opt_keys = list(draft.options.keys())
+    total_opts = len(opt_keys)
+    if total_opts < 2:
+        return []
+
+    # a. Underline
+    underlined = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).underline]
+    if 1 <= len(underlined) <= total_opts - 1:
+        return sorted(underlined)
+
+    # b. Highlight or non-black font color
+    colored = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).color_or_hl]
+    if 1 <= len(colored) <= total_opts - 1:
+        return sorted(colored)
+
+    # c. Bold (only when differentiating; skip if all N option labels are uniformly bold)
+    bolded = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).bold]
+    if 1 <= len(bolded) <= total_opts - 1:
+        return sorted(bolded)
+    if len(bolded) == total_opts:
+        content_bolded = [
+            k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).content_bold
+        ]
+        if 1 <= len(content_bolded) <= total_opts - 1:
+            return sorted(content_bolded)
+
+    return []
+
+
+def _resolve_draft_answers(draft: _DraftQuestion, section: _SectionBuffer) -> Optional[list[str]]:
+    """Resolve correct answers following priority: explicit markers -> docx styles -> answer table."""
+    if draft.star_answers:
+        return sorted(set(draft.star_answers))
+    if draft.inline_answers:
+        return sorted(set(draft.inline_answers))
+
+    styled_answers = _detect_docx_style_answers(draft)
+    if styled_answers:
+        return styled_answers
+
+    return section.answers_map.get(draft.q_num)
+
+
 def _finalize_section(section: _SectionBuffer) -> ParsedExam:
-    """Validate all draft questions in a section against extracted answers & explanations."""
+    """Validate all draft questions in a section against resolved answers & explanations."""
     description = "\n".join(line for line in section.description_lines if line).strip() or None
     valid_questions: list[ParsedQuestion] = []
     warnings: list[str] = []
 
-    for idx, draft in enumerate(section.drafts, start=1):
+    for draft in section.drafts:
         content = "\n".join(draft.content_lines).strip()
         if not content or len(draft.options) < 2:
             warnings.append(
@@ -175,10 +361,10 @@ def _finalize_section(section: _SectionBuffer) -> ParsedExam:
             )
             continue
 
-        correct_answers = section.answers_map.get(draft.q_num)
+        correct_answers = _resolve_draft_answers(draft, section)
         if not correct_answers:
             warnings.append(
-                f"Câu {draft.q_num}: thiếu đáp án trong bảng đáp án, đã bỏ qua."
+                f"Câu {draft.q_num}: thiếu đáp án (không có dấu hiệu nhận diện hay trong bảng đáp án), đã bỏ qua."
             )
             continue
 
@@ -214,6 +400,13 @@ def _finalize_section(section: _SectionBuffer) -> ParsedExam:
     )
 
 
+def _merge_flags(target: _OptionStyleFlags, incoming: _OptionStyleFlags) -> None:
+    target.underline = target.underline or incoming.underline
+    target.color_or_hl = target.color_or_hl or incoming.color_or_hl
+    target.bold = target.bold or incoming.bold
+    target.content_bold = target.content_bold or incoming.content_bold
+
+
 def _parse_blocks(
     blocks: list[tuple[str, object]], default_title: Optional[str] = None
 ) -> list[ParsedExam]:
@@ -233,7 +426,8 @@ def _parse_blocks(
                 _parse_answer_table_rows(rows, current.answers_map)  # type: ignore[arg-type]
             continue
 
-        raw_line: str = payload  # type: ignore[assignment]
+        line_block: _LineBlock = payload  # type: ignore[assignment]
+        raw_line = line_block.text
         stripped = raw_line.strip()
         if not stripped:
             continue
@@ -248,6 +442,15 @@ def _parse_blocks(
                 current.zone = "explanations"
                 current.current_exp_qnum = None
             continue
+
+        # Check inline answer under a question BEFORE switching to section-level answer zone
+        if current is not None and current.zone == "questions" and current.drafts:
+            inline_match = INLINE_ANSWER_RE.match(stripped)
+            if inline_match:
+                inline_tokens = normalize_answer_tokens(inline_match.group(1))
+                if inline_tokens:
+                    current.drafts[-1].inline_answers.extend(inline_tokens)
+                    continue
 
         if ANSWER_HEADER_RE.match(stripped):
             if current is not None:
@@ -297,14 +500,25 @@ def _parse_blocks(
         # Inside "questions" zone
         if current.drafts:
             active_draft = current.drafts[-1]
-            option_pairs = _parse_option_segments(stripped)
+            option_pairs = _parse_option_segments(line_block)
             if option_pairs:
-                for opt_key, opt_text in option_pairs:
+                for opt_key, opt_text, has_star, style_flags in option_pairs:
                     active_draft.options[opt_key] = opt_text
+                    active_draft.option_styles[opt_key] = style_flags
                     active_draft.last_option_key = opt_key
+                    if has_star and opt_key not in active_draft.star_answers:
+                        active_draft.star_answers.append(opt_key)
             elif active_draft.options and active_draft.last_option_key:
                 # Continuation line of an option
-                active_draft.options[active_draft.last_option_key] += f"\n{stripped}"
+                last_key = active_draft.last_option_key
+                active_draft.options[last_key] += f"\n{stripped}"
+                cont_flags = _collect_span_flags(
+                    line_block,
+                    seg_start=0,
+                    seg_end=len(raw_line),
+                    content_start=0,
+                )
+                _merge_flags(active_draft.option_styles[last_key], cont_flags)
             else:
                 # Preserve indentation for multi-line code snippets in question content
                 active_draft.content_lines.append(raw_line.rstrip())

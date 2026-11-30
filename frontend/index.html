@@ -199,15 +199,22 @@
             ></textarea>
           </div>
 
-          <!-- Collapsible format guide -->
+          <!-- Collapsible format guide (v1.1 Azota-style + Table fallback) -->
+          <div class="rounded-xl bg-blue-50/70 border border-blue-200 px-4 py-3 text-xs sm:text-sm text-blue-950 space-y-1">
+            <p class="font-semibold text-blue-900">Mẹo nhận diện đáp án nhanh (không cần bảng đáp án cuối file):</p>
+            <p class="text-xs text-blue-800 leading-relaxed">
+              Trong file Word (<code class="font-mono bg-white/80 px-1 rounded">.docx</code>), bạn chỉ cần <strong>gạch chân</strong>, <strong>tô màu đỏ/nổi bật</strong> hoặc <strong>in đậm duy nhất đáp án đúng</strong>. Với file <code class="font-mono bg-white/80 px-1 rounded">.txt</code> hoặc văn bản dán, thêm dấu <code class="font-mono bg-white/80 px-1 rounded">*</code> trước đáp án đúng (vd: <code class="font-mono bg-white/80 px-1 rounded">*A. Đáp án</code>) hoặc ghi dòng <code class="font-mono bg-white/80 px-1 rounded">Đáp án: A</code> ngay dưới câu hỏi.
+            </p>
+          </div>
+
           <details class="rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs sm:text-sm text-slate-600">
             <summary class="cursor-pointer font-medium text-slate-800 select-none">
-              Xem quy ước định dạng đề cương chuẩn
+              Xem quy ước định dạng đề cương chi tiết
             </summary>
             <ul class="mt-2 space-y-1 list-disc list-inside text-xs leading-relaxed">
               <li>Có thể chia nhiều phần bằng tiêu đề <code class="font-mono bg-white px-1 rounded">PHẦN 1: ...</code> (mỗi phần sẽ tách thành 1 bộ đề riêng).</li>
               <li>Mỗi câu bắt đầu bằng <code class="font-mono bg-white px-1 rounded">Câu 1.</code> hoặc <code class="font-mono bg-white px-1 rounded">Câu 1:</code>, các phương án bắt đầu bằng <code class="font-mono bg-white px-1 rounded">A.</code>, <code class="font-mono bg-white px-1 rounded">B.</code>... (cùng dòng cách bởi Tab hoặc khác dòng).</li>
-              <li>Cuối mỗi phần đặt <code class="font-mono bg-white px-1 rounded">BẢNG ĐÁP ÁN</code> (dạng bảng Word hoặc <code class="font-mono bg-white px-1 rounded">1 | B</code>, nhiều đáp án ghi <code class="font-mono bg-white px-1 rounded">A, B</code>).</li>
+              <li>Hỗ trợ đánh dấu trực tiếp (<code class="font-mono bg-white px-1 rounded">*A.</code>, <code class="font-mono bg-white px-1 rounded">Đáp án: A, B</code>, gạch chân/tô màu/in đậm khác biệt trong Word) hoặc đặt <code class="font-mono bg-white px-1 rounded">BẢNG ĐÁP ÁN</code> ở cuối phần.</li>
             </ul>
           </details>
 
@@ -256,58 +263,136 @@
           <p id="config-exam-desc" class="text-sm text-slate-600"></p>
         </div>
 
-        <div class="space-y-5">
-          <!-- Shuffle Toggle -->
+        <!-- Mode Switcher: Exam Mode vs Study Mode (v1.1) -->
+        <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1 gap-1">
+          <button
+            id="tab-mode-exam"
+            type="button"
+            class="px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition"
+          >
+            Thi thử (Exam Mode)
+          </button>
+          <button
+            id="tab-mode-study"
+            type="button"
+            class="px-3 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition"
+          >
+            Chế độ Học (Study Mode)
+          </button>
+        </div>
+
+        <!-- Panel 1: Exam Mode Config -->
+        <div id="panel-config-exam" class="space-y-5">
+          <div class="space-y-5">
+            <!-- Shuffle Toggle -->
+            <div class="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <p class="text-sm font-semibold text-slate-900">Trộn thứ tự câu hỏi</p>
+                <p class="text-xs text-slate-500 mt-0.5">Xáo trộn ngẫu nhiên vị trí các câu hỏi khi bắt đầu làm bài</p>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                <input id="config-shuffle" type="checkbox" class="sr-only peer" />
+                <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+              </label>
+            </div>
+
+            <!-- Duration Setting -->
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p class="text-sm font-semibold text-slate-900">Thời gian làm bài (phút)</p>
+                  <p class="text-xs text-slate-500">Hết giờ 00:00 hệ thống tự động khóa đáp án và nộp bài</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input
+                    id="config-duration"
+                    type="number"
+                    min="1"
+                    max="180"
+                    value="30"
+                    class="w-24 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span class="text-sm text-slate-600">phút</span>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" data-minutes="1" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">1 phút (Test)</button>
+                <button type="button" data-minutes="10" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">10 phút</button>
+                <button type="button" data-minutes="15" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">15 phút</button>
+                <button type="button" data-minutes="30" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">30 phút</button>
+                <button type="button" data-minutes="45" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">45 phút</button>
+                <button type="button" data-minutes="60" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">60 phút</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="config-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-800"></div>
+
+          <div class="flex flex-col sm:flex-row gap-3 pt-1">
+            <button
+              id="btn-start-exam"
+              type="button"
+              class="w-full py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold text-sm sm:text-base shadow-sm transition"
+            >
+              Bắt đầu làm bài
+            </button>
+          </div>
+        </div>
+
+        <!-- Panel 2: Study Mode Config (v1.1) -->
+        <div id="panel-config-study" class="hidden space-y-5">
+          <!-- Study Style -->
+          <div class="space-y-2.5">
+            <p class="text-sm font-semibold text-slate-900">Chọn kiểu học</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                id="study-style-practice"
+                type="button"
+                class="p-4 rounded-xl border-2 border-blue-600 bg-blue-50/60 text-left space-y-1 transition"
+              >
+                <p class="text-sm font-bold text-slate-900">Học từng câu (Practice)</p>
+                <p class="text-xs text-slate-600">Chọn đáp án, bấm Kiểm tra để xem đúng/sai và giải thích ngay lập tức.</p>
+              </button>
+              <button
+                id="study-style-flashcard"
+                type="button"
+                class="p-4 rounded-xl border-2 border-slate-200 bg-white hover:border-slate-300 text-left space-y-1 transition"
+              >
+                <p class="text-sm font-bold text-slate-900">Thẻ ghi nhớ (Flashcard)</p>
+                <p class="text-xs text-slate-600">Lật thẻ (click hoặc phím Space) để ghi nhớ và tự lọc lại thẻ chưa thuộc.</p>
+              </button>
+            </div>
+          </div>
+
+          <!-- Question Count / Random Practice -->
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div>
+              <p class="text-sm font-semibold text-slate-900">Số lượng câu hỏi</p>
+              <p class="text-xs text-slate-500 mt-0.5">Chọn học toàn bộ hoặc rút ngẫu nhiên một số câu để ôn nhanh</p>
+            </div>
+            <div id="study-limit-chips" class="flex flex-wrap gap-2"></div>
+          </div>
+
+          <!-- Study Shuffle Toggle -->
           <div class="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
             <div>
-              <p class="text-sm font-semibold text-slate-900">Trộn thứ tự câu hỏi</p>
-              <p class="text-xs text-slate-500 mt-0.5">Xáo trộn ngẫu nhiên vị trí các câu hỏi khi bắt đầu làm bài</p>
+              <p class="text-sm font-semibold text-slate-900">Xáo trộn thứ tự ngẫu nhiên</p>
+              <p class="text-xs text-slate-500 mt-0.5">Nên bật để tránh học vẹt theo thứ tự câu cố định</p>
             </div>
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
-              <input id="config-shuffle" type="checkbox" class="sr-only peer" />
+              <input id="study-shuffle" type="checkbox" checked class="sr-only peer" />
               <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
             </label>
           </div>
 
-          <!-- Duration Setting -->
-          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <p class="text-sm font-semibold text-slate-900">Thời gian làm bài (phút)</p>
-                <p class="text-xs text-slate-500">Hết giờ 00:00 hệ thống tự động khóa đáp án và nộp bài</p>
-              </div>
-              <div class="flex items-center gap-2">
-                <input
-                  id="config-duration"
-                  type="number"
-                  min="1"
-                  max="180"
-                  value="30"
-                  class="w-24 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <span class="text-sm text-slate-600">phút</span>
-              </div>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button type="button" data-minutes="1" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">1 phút (Test)</button>
-              <button type="button" data-minutes="10" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">10 phút</button>
-              <button type="button" data-minutes="15" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">15 phút</button>
-              <button type="button" data-minutes="30" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">30 phút</button>
-              <button type="button" data-minutes="45" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">45 phút</button>
-              <button type="button" data-minutes="60" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">60 phút</button>
-            </div>
-          </div>
-        </div>
+          <div id="study-config-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-800"></div>
 
-        <div id="config-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-800"></div>
-
-        <div class="flex flex-col sm:flex-row gap-3 pt-1">
           <button
-            id="btn-start-exam"
+            id="btn-start-study"
             type="button"
-            class="w-full py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold text-sm sm:text-base shadow-sm transition"
+            class="w-full py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-semibold text-sm sm:text-base shadow-sm transition"
           >
-            Bắt đầu làm bài
+            Bắt đầu học ngay
           </button>
         </div>
       </div>
@@ -453,6 +538,244 @@
       </div>
 
       <div id="result-details-container" class="space-y-4"></div>
+    </section>
+
+    <!-- ==================== VIEW 5: STUDY PRACTICE MODE (v1.1) ==================== -->
+    <section id="view-practice" class="hidden max-w-3xl mx-auto space-y-5">
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Practice Mode
+            </span>
+            <h2 id="practice-exam-title" class="text-sm sm:text-base font-bold text-slate-900 truncate mt-1"></h2>
+          </div>
+          <button
+            id="btn-practice-exit"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-medium text-slate-700 shrink-0 transition"
+          >
+            Thoát
+          </button>
+        </div>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-600">
+            <span id="practice-progress-label">Câu 1 / 20</span>
+            <span id="practice-score-label" class="text-emerald-700 font-semibold">Đúng: 0</span>
+          </div>
+          <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+            <div id="practice-progress-bar" class="h-full bg-emerald-600 transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Single Practice Question Card -->
+      <div id="practice-card" class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span id="practice-q-badge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white"></span>
+          <span id="practice-q-type" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600"></span>
+        </div>
+
+        <div id="practice-q-body"></div>
+        <div id="practice-options" class="space-y-2.5"></div>
+
+        <!-- Instant Feedback -->
+        <div id="practice-feedback" class="hidden rounded-xl p-4 border space-y-2">
+          <p id="practice-feedback-title" class="text-sm font-bold"></p>
+          <div id="practice-explanation-box" class="hidden pt-2 border-t border-black/10 space-y-1">
+            <p class="text-xs font-bold uppercase tracking-wide opacity-80">Giải thích &amp; Hiệu đính:</p>
+            <p id="practice-explanation-text" class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-anywhere"></p>
+          </div>
+        </div>
+
+        <div id="practice-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs sm:text-sm text-rose-800"></div>
+
+        <div class="flex flex-col sm:flex-row justify-end gap-2.5 pt-1">
+          <button
+            id="btn-practice-check"
+            type="button"
+            class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Kiểm tra
+          </button>
+          <button
+            id="btn-practice-next"
+            type="button"
+            class="hidden w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Câu tiếp theo →
+          </button>
+        </div>
+      </div>
+
+      <!-- Practice Summary -->
+      <div id="practice-summary" class="hidden bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm text-center space-y-5">
+        <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          Hoàn thành phiên luyện tập
+        </span>
+        <div class="space-y-1">
+          <p id="practice-summary-score" class="text-3xl sm:text-4xl font-extrabold text-slate-900"></p>
+          <p id="practice-summary-sub" class="text-sm text-slate-600"></p>
+        </div>
+        <div class="flex flex-col sm:flex-row justify-center gap-3 pt-2">
+          <button
+            id="btn-practice-restart"
+            type="button"
+            class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition"
+          >
+            Luyện tập lượt mới
+          </button>
+          <button
+            id="btn-practice-config"
+            type="button"
+            class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition"
+          >
+            Đổi chế độ học
+          </button>
+          <button
+            id="btn-practice-home"
+            type="button"
+            class="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold transition"
+          >
+            Về trang chủ
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 6: STUDY FLASHCARD MODE (v1.1) ==================== -->
+    <section id="view-flashcard" class="hidden max-w-3xl mx-auto space-y-5">
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+              Flashcard Mode
+            </span>
+            <h2 id="flashcard-exam-title" class="text-sm sm:text-base font-bold text-slate-900 truncate mt-1"></h2>
+          </div>
+          <button
+            id="btn-flashcard-exit"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-medium text-slate-700 shrink-0 transition"
+          >
+            Thoát
+          </button>
+        </div>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-xs font-medium text-slate-600 flex-wrap gap-2">
+            <span id="flashcard-progress-label">Thẻ 1 / 20</span>
+            <div class="flex items-center gap-3">
+              <span id="flashcard-known-label" class="text-emerald-700 font-semibold">Đã nhớ: 0</span>
+              <span id="flashcard-unknown-label" class="text-amber-700 font-semibold">Chưa nhớ: 0</span>
+            </div>
+          </div>
+          <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+            <div id="flashcard-progress-bar" class="h-full bg-indigo-600 transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3D Flip Card Stage -->
+      <div id="flashcard-stage" class="space-y-4">
+        <div id="flashcard-scene" class="flashcard-scene cursor-pointer select-none" tabindex="0" role="button" aria-label="Nhấn hoặc bấm phím Space để lật thẻ">
+          <div id="flashcard-inner" class="flashcard-inner">
+            <!-- Front Face -->
+            <div class="flashcard-face flashcard-front bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm flex flex-col justify-between gap-5 min-h-[280px]">
+              <div class="space-y-4">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span id="fc-front-badge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white"></span>
+                  <span class="text-[11px] font-medium text-slate-400">Nhấn vào thẻ hoặc phím Space để lật</span>
+                </div>
+                <div id="fc-front-body"></div>
+                <div id="fc-front-options" class="space-y-1.5 pt-1"></div>
+              </div>
+              <div class="pt-3 border-t border-slate-100 text-center text-xs font-semibold text-indigo-600">
+                Xem đáp án ở mặt sau ↻
+              </div>
+            </div>
+
+            <!-- Back Face -->
+            <div class="flashcard-face flashcard-back bg-slate-900 text-white border border-slate-800 rounded-2xl p-5 sm:p-7 shadow-md flex flex-col justify-between gap-5 min-h-[280px]">
+              <div class="space-y-4">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500 text-white">
+                    Đáp án đúng
+                  </span>
+                  <span class="text-[11px] font-medium text-slate-400">Nhấn vào thẻ hoặc Space để quay lại</span>
+                </div>
+                <p id="fc-back-prompt" class="text-xs sm:text-sm text-slate-300 leading-relaxed break-anywhere"></p>
+                <div id="fc-back-answers" class="space-y-2"></div>
+                <div id="fc-back-explanation" class="hidden rounded-xl bg-amber-500/15 border border-amber-400/30 p-3.5 space-y-1">
+                  <p class="text-[11px] font-bold uppercase tracking-wide text-amber-300">Lưu ý &amp; Giải thích</p>
+                  <p id="fc-back-exp-text" class="text-xs sm:text-sm text-amber-100 leading-relaxed whitespace-pre-wrap break-anywhere"></p>
+                </div>
+              </div>
+              <div class="pt-3 border-t border-slate-800 text-center text-xs text-slate-400">
+                Chọn mức độ ghi nhớ bên dưới để chuyển sang thẻ tiếp theo
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Flashcard Controls -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <button
+            id="btn-fc-flip"
+            type="button"
+            class="px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold transition"
+          >
+            Lật thẻ (Space)
+          </button>
+          <button
+            id="btn-fc-unknown"
+            type="button"
+            class="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Chưa nhớ
+          </button>
+          <button
+            id="btn-fc-known"
+            type="button"
+            class="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Đã nhớ
+          </button>
+        </div>
+      </div>
+
+      <!-- Flashcard Summary -->
+      <div id="flashcard-summary" class="hidden bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm text-center space-y-5">
+        <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+          Hoàn thành lượt Flashcard
+        </span>
+        <div class="space-y-1">
+          <p id="fc-summary-title" class="text-2xl sm:text-3xl font-extrabold text-slate-900"></p>
+          <p id="fc-summary-sub" class="text-sm text-slate-600"></p>
+        </div>
+        <div class="flex flex-col sm:flex-row justify-center gap-3 pt-2">
+          <button
+            id="btn-fc-retry-unknown"
+            type="button"
+            class="hidden px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Ôn lại các thẻ chưa nhớ
+          </button>
+          <button
+            id="btn-fc-restart"
+            type="button"
+            class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition"
+          >
+            Học lại toàn bộ lượt
+          </button>
+          <button
+            id="btn-fc-home"
+            type="button"
+            class="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold transition"
+          >
+            Về trang chủ
+          </button>
+        </div>
+      </div>
     </section>
   </main>
 
