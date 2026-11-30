@@ -2,12 +2,7 @@
   "use strict";
 
   // Same-origin by default when served by FastAPI; configurable via window.API_BASE_URL for Vercel/Render
-  const API_BASE =
-    typeof window.API_BASE_URL === "string" && window.API_BASE_URL.trim()
-      ? window.API_BASE_URL.replace(/\/+$/, "")
-      : window.location.protocol === "file:"
-      ? "http://127.0.0.1:8000"
-      : "";
+  const API_BASE = "https://quizprep-mvp.onrender.com";
 
   const DRAFT_STORAGE_KEY = "quizprep_active_session_v1";
   const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2MB
