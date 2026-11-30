@@ -6,3 +6,5 @@ python-multipart>=0.0.12
 python-dotenv>=1.0.1
 pydantic>=2.9.0
 # psycopg2-binary>=2.9.9  # Uncomment when switching DATABASE_URL to PostgreSQL (Supabase/Neon)
+
+psycopg2-binary
