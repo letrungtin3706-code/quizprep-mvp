@@ -8,3 +8,5 @@ pydantic>=2.9.0
 # psycopg2-binary>=2.9.9  # Uncomment when switching DATABASE_URL to PostgreSQL (Supabase/Neon)
 
 psycopg2-binary
+
+psycopg[binary]
