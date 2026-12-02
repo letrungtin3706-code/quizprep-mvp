@@ -7,8 +7,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, engine, ensure_schema_migrations
+from app.routers.auth import router as auth_router
 from app.routers.exams import router as exams_router
+from app.routers.history import router as history_router
 from app.seed import seed_initial_data
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -21,8 +23,9 @@ logging.basicConfig(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize database tables and seed default exams on startup."""
+    """Initialize database tables, apply safe schema migrations, and seed default exams."""
     Base.metadata.create_all(bind=engine)
+    ensure_schema_migrations(engine)
     db = SessionLocal()
     try:
         seed_initial_data(db)
@@ -37,7 +40,7 @@ app = FastAPI(
         "Backend API cho nền tảng ôn thi trắc nghiệm trực tuyến QuizPrep MVP "
         "(FastAPI + SQLAlchemy + SQLite/PostgreSQL)."
     ),
-    version="1.0.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -52,6 +55,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
+app.include_router(history_router)
 app.include_router(exams_router)
 
 

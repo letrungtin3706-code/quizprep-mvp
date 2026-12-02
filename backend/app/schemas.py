@@ -1,6 +1,9 @@
 from datetime import datetime
+import re
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class ExamSummary(BaseModel):
@@ -68,6 +71,11 @@ class ExamSubmitRequest(BaseModel):
         default=None,
         description="Optional subset of question IDs when grading a retry-wrong session.",
     )
+    duration_seconds: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Optional elapsed duration in seconds.",
+    )
 
     @field_validator("user_answers_json", mode="before")
     @classmethod
@@ -115,6 +123,7 @@ class AttemptResultResponse(BaseModel):
     correct_count: int
     total_questions: int
     wrong_question_ids: list[int]
+    duration_seconds: Optional[int] = None
     details: list[QuestionResultDetail]
     created_at: datetime
 
@@ -168,3 +177,129 @@ class ExamStudyResponse(BaseModel):
     total_questions: int
     study_count: int
     questions: list[StudyQuestionItem]
+
+
+def _validate_email_value(value: str) -> str:
+    cleaned = str(value or "").strip().lower()
+    if not EMAIL_RE.match(cleaned):
+        raise ValueError("Địa chỉ email không hợp lệ.")
+    return cleaned
+
+
+class RegisterRequest(BaseModel):
+    """Request payload for registering a new user account."""
+
+    email: str
+    full_name: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=6, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_value(v)
+
+    @field_validator("full_name")
+    @classmethod
+    def check_full_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Họ tên không được để trống.")
+        return cleaned
+
+
+class VerifyOTPRequest(BaseModel):
+    """Request payload for verifying a 6-digit email OTP."""
+
+    email: str
+    otp_code: str = Field(min_length=6, max_length=6)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_value(v)
+
+    @field_validator("otp_code")
+    @classmethod
+    def check_otp(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise ValueError("Mã OTP phải gồm đúng 6 chữ số.")
+        return cleaned
+
+
+class ResendOTPRequest(BaseModel):
+    """Request payload for resending a 6-digit email OTP."""
+
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_value(v)
+
+
+class LoginRequest(BaseModel):
+    """Request payload for email/password login."""
+
+    email: str
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_value(v)
+
+
+class UserPublic(BaseModel):
+    """Public user profile returned by auth endpoints."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    full_name: str
+    google_id: Optional[str] = None
+    avatar_url: Optional[str] = None
+    is_verified: bool
+    created_at: datetime
+
+
+class AuthConfigResponse(BaseModel):
+    """Public auth configuration exposed to the frontend."""
+
+    google_client_id: str
+
+
+class GoogleLoginRequest(BaseModel):
+    """Request payload containing the Google Sign-In ID token."""
+
+    credential: str = Field(min_length=10)
+
+
+class AuthTokenResponse(BaseModel):
+    """JWT authentication response with user profile."""
+
+    access_token: str
+    token_type: str = "bearer"
+    user: UserPublic
+
+
+class OTPResponse(BaseModel):
+    """Response confirming an OTP dispatch."""
+
+    message: str
+    email: str
+    expires_in_seconds: int
+
+
+class HistoryAttemptItem(BaseModel):
+    """Summary of a user's past exam attempt."""
+
+    attempt_id: int
+    exam_id: int
+    exam_title: str
+    score: float
+    correct_count: int
+    total_questions: int
+    duration_seconds: Optional[int] = None
+    submitted_at: datetime

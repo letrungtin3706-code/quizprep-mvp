@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
+from app.auth_utils import get_optional_current_user
 from app.database import get_db
-from app.models import Attempt, Exam, Question
+from app.models import Attempt, Exam, Question, User
 from app.parser import ParsedExam, parse_docx_bytes, parse_text
 from app.schemas import (
     AttemptResultResponse,
@@ -79,6 +80,7 @@ def _build_attempt_response(
         correct_count=attempt.correct_count,
         total_questions=len(questions),
         wrong_question_ids=list(attempt.wrong_question_ids_json or []),
+        duration_seconds=attempt.duration_seconds,
         details=details,
         created_at=attempt.created_at,
     )
@@ -226,6 +228,7 @@ def get_exam_detail(exam_id: int, db: Session = Depends(get_db)):
 def submit_exam(
     exam_id: int,
     payload: ExamSubmitRequest,
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """Grade exam answers on the backend per BRule-02 and persist the attempt."""
@@ -271,10 +274,12 @@ def submit_exam(
 
     attempt = Attempt(
         exam_id=exam.id,
+        user_id=current_user.id if current_user else None,
         user_answers_json=normalized_user_answers,
         score=score,
         correct_count=correct_count,
         wrong_question_ids_json=wrong_question_ids,
+        duration_seconds=payload.duration_seconds,
     )
     db.add(attempt)
     db.commit()

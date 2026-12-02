@@ -1,8 +1,15 @@
+import logging
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+logger = logging.getLogger(__name__)
+
+BACKEND_ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(dotenv_path=BACKEND_ENV_PATH)
 load_dotenv()
 
 raw_database_url = os.getenv("DATABASE_URL", "sqlite:///./quizprep.db")
@@ -23,6 +30,40 @@ engine = create_engine(
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+def ensure_schema_migrations(target_engine=engine) -> None:
+    """Safely add v1.2 columns to existing users and attempts tables on SQLite/PostgreSQL."""
+    inspector = inspect(target_engine)
+    statements: list[str] = []
+
+    if inspector.has_table("users"):
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "google_id" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN google_id VARCHAR(255)")
+            statements.append("CREATE INDEX IF NOT EXISTS ix_users_google_id ON users (google_id)")
+        if "avatar_url" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+
+    if inspector.has_table("attempts"):
+        attempt_cols = {col["name"] for col in inspector.get_columns("attempts")}
+        if "user_id" not in attempt_cols:
+            statements.append(
+                "ALTER TABLE attempts ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL"
+            )
+            statements.append(
+                "CREATE INDEX IF NOT EXISTS ix_attempts_user_id ON attempts (user_id)"
+            )
+        if "duration_seconds" not in attempt_cols:
+            statements.append("ALTER TABLE attempts ADD COLUMN duration_seconds INTEGER")
+
+    if not statements:
+        return
+
+    with target_engine.begin() as conn:
+        for stmt in statements:
+            conn.execute(text(stmt))
+            logger.info("Applied schema migration: %s", stmt)
 
 
 def get_db():

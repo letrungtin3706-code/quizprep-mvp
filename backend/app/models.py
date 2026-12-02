@@ -1,5 +1,15 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -8,6 +18,43 @@ from app.database import Base
 def utc_now() -> datetime:
     """Return current UTC timestamp."""
     return datetime.now(timezone.utc)
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    """Normalize naive SQLite datetimes to UTC for safe comparison with aware datetimes."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+class User(Base):
+    """Registered user account verified via email OTP or Google Sign-In."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    full_name = Column(String(255), nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    google_id = Column(String(255), nullable=True, index=True)
+    avatar_url = Column(Text, nullable=True)
+    is_verified = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    attempts = relationship("Attempt", back_populates="user")
+
+
+class EmailOTP(Base):
+    """6-digit one-time verification code sent to a user's email."""
+
+    __tablename__ = "email_otps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), index=True, nullable=False)
+    otp_code = Column(String(6), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    is_used = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class Exam(Base):
@@ -52,16 +99,19 @@ class Question(Base):
 
 
 class Attempt(Base):
-    """Represents a graded user submission for an exam."""
+    """Represents a graded user submission for an exam (guest or authenticated)."""
 
     __tablename__ = "attempts"
 
     id = Column(Integer, primary_key=True, index=True)
     exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     user_answers_json = Column(JSON, nullable=False)
     score = Column(Numeric(4, 2), nullable=False)
     correct_count = Column(Integer, nullable=False)
     wrong_question_ids_json = Column(JSON, nullable=False)
+    duration_seconds = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     exam = relationship("Exam", back_populates="attempts")
+    user = relationship("User", back_populates="attempts")
