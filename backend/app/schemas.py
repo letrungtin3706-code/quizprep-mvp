@@ -14,6 +14,8 @@ class ExamSummary(BaseModel):
     id: int
     title: str
     description: Optional[str] = None
+    subject: Optional[str] = None
+    tags: Optional[str] = None
     total_questions: int
     created_at: datetime
 
@@ -38,6 +40,8 @@ class ExamDetailResponse(BaseModel):
     id: int
     title: str
     description: Optional[str] = None
+    subject: Optional[str] = None
+    tags: Optional[str] = None
     total_questions: int
     created_at: datetime
     questions: list[QuestionPublic]
@@ -49,6 +53,8 @@ class UploadedExamItem(BaseModel):
     exam_id: int
     title: str
     description: Optional[str] = None
+    subject: Optional[str] = None
+    tags: Optional[str] = None
     total_questions: int
     warnings: list[str] = Field(default_factory=list)
 
@@ -174,9 +180,74 @@ class ExamStudyResponse(BaseModel):
     id: int
     title: str
     description: Optional[str] = None
+    subject: Optional[str] = None
+    tags: Optional[str] = None
     total_questions: int
     study_count: int
     questions: list[StudyQuestionItem]
+
+
+class ExamUpdateRequest(BaseModel):
+    """Request payload for updating an exam's metadata."""
+
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    description: Optional[str] = None
+    subject: Optional[str] = Field(default=None, max_length=255)
+    tags: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Tên bộ đề không được để trống.")
+        return cleaned
+
+
+class QuestionUpdateRequest(BaseModel):
+    """Request payload for editing a question's content, options, correct answers, and explanation."""
+
+    content: str = Field(min_length=1)
+    options_json: dict[str, str]
+    correct_answers_json: list[str]
+    explanation: Optional[str] = None
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Nội dung câu hỏi không được để trống.")
+        return cleaned
+
+    @field_validator("options_json")
+    @classmethod
+    def validate_options(cls, v: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for k, val in (v or {}).items():
+            key = str(k).strip().upper()
+            text_val = str(val or "").strip()
+            if key and text_val:
+                cleaned[key] = text_val
+        if len(cleaned) < 2:
+            raise ValueError("Câu hỏi phải có ít nhất 2 phương án trả lời hợp lệ.")
+        return cleaned
+
+    @field_validator("correct_answers_json", mode="before")
+    @classmethod
+    def normalize_correct(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            items = [c.strip().upper() for c in v.split(",") if c.strip()]
+        elif isinstance(v, list):
+            items = [str(c).strip().upper() for c in v if str(c).strip()]
+        else:
+            raise ValueError("Danh sách đáp án đúng không hợp lệ.")
+        unique = sorted(set(items))
+        if not unique:
+            raise ValueError("Phải chọn ít nhất 1 đáp án đúng.")
+        return unique
 
 
 def _validate_email_value(value: str) -> str:
@@ -274,6 +345,44 @@ class GoogleLoginRequest(BaseModel):
     """Request payload containing the Google Sign-In ID token."""
 
     credential: str = Field(min_length=10)
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Request payload for initiating password reset via email OTP."""
+
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_value(v)
+
+
+class ResetPasswordRequest(BaseModel):
+    """Request payload for verifying OTP and setting a new password."""
+
+    email: str
+    otp_code: str = Field(min_length=6, max_length=6)
+    new_password: str = Field(min_length=6, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email_value(v)
+
+    @field_validator("otp_code")
+    @classmethod
+    def check_otp(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned.isdigit() or len(cleaned) != 6:
+            raise ValueError("Mã OTP phải gồm đúng 6 chữ số.")
+        return cleaned
+
+
+class MessageResponse(BaseModel):
+    """Simple confirmation message response."""
+
+    message: str
 
 
 class AuthTokenResponse(BaseModel):

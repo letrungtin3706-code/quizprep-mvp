@@ -65,6 +65,8 @@ class Exam(Base):
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
+    subject = Column(String(255), nullable=True, index=True)
+    tags = Column(String(500), nullable=True)
     total_questions = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 

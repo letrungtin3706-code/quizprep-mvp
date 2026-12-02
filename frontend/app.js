@@ -22,15 +22,20 @@
   // ==================== STATE ====================
   const state = {
     exams: [],
+    searchQuery: "",
+    selectedSubject: "",
+    selectedTag: "",
     currentUser: null,
     googleClientId: "",
     googleInitialized: false,
     pendingOtpEmail: "",
+    forgotEmail: "",
     selectedExamSummary: null,
+    manageExam: null,
     configMode: "exam", // "exam" | "study"
     studyStyle: "practice", // "practice" | "flashcard"
     studyLimit: null, // null (all) | 10 | 20 | 30
-    activeSession: null, // { examId, examTitle, mode, questions, answers, remainingSeconds, totalDurationSeconds, shuffle, locked }
+    activeSession: null, // { examId, examTitle, mode, questions, answers, remainingSeconds, totalDurationSeconds, elapsedSeconds, unlimitedTime, shuffle, shuffleOptions, optionOrderMap, locked }
     practiceSession: null, // { examId, examTitle, questions, currentIndex, selected, checkedResult, correctCount }
     flashcardSession: null, // { examId, examTitle, allCards, cards, currentIndex, isFlipped, knownIds, unknownCards }
     timerInterval: null,
@@ -71,12 +76,46 @@
       "view-practice",
       "view-flashcard",
       "view-history",
+      "view-manage-exam",
     ].forEach((id) => {
       $(id).classList.toggle("hidden", id !== viewId);
     });
     $("nav-home-btn").classList.toggle("hidden", viewId === "view-home");
     $("nav-home-btn").classList.toggle("inline-flex", viewId !== "view-home");
     window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  let toastTimer = null;
+  function showToast(message) {
+    const toast = $("toast-banner");
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.add("hidden");
+    }, 2600);
+  }
+
+  async function copyShareLink(examId) {
+    const shareUrl = `${window.location.origin}/?exam=${examId}`;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const tmp = document.createElement("textarea");
+        tmp.value = shareUrl;
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        document.body.removeChild(tmp);
+      }
+      showToast("Đã copy link!");
+    } catch (_) {
+      showToast(`Link chia sẻ: ${shareUrl}`);
+    }
   }
 
   function formatMMSS(totalSeconds) {
@@ -123,7 +162,11 @@
         answers: state.activeSession.answers,
         remainingSeconds: state.activeSession.remainingSeconds,
         totalDurationSeconds: state.activeSession.totalDurationSeconds,
+        elapsedSeconds: state.activeSession.elapsedSeconds || 0,
+        unlimitedTime: Boolean(state.activeSession.unlimitedTime),
         shuffle: state.activeSession.shuffle,
+        shuffleOptions: Boolean(state.activeSession.shuffleOptions),
+        optionOrderMap: state.activeSession.optionOrderMap || {},
         locked: Boolean(state.activeSession.locked),
       };
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
@@ -164,8 +207,11 @@
     const answeredCount = Object.values(draft.answers || {}).filter(
       (arr) => Array.isArray(arr) && arr.length > 0
     ).length;
+    const timeLabel = draft.unlimitedTime
+      ? `Đã làm ${formatMMSS(draft.elapsedSeconds || 0)}`
+      : `Còn lại ${formatMMSS(draft.remainingSeconds)}`;
     $("home-resume-text").textContent =
-      `${draft.examTitle} · Đã chọn ${answeredCount}/${draft.questions.length} câu · Còn lại ${formatMMSS(draft.remainingSeconds)}`;
+      `${draft.examTitle} · Đã chọn ${answeredCount}/${draft.questions.length} câu · ${timeLabel}`;
     banner.classList.remove("hidden");
   }
 
@@ -217,7 +263,96 @@
     return data;
   }
 
-  // ==================== HOME VIEW ====================
+  // ==================== HOME VIEW & SEARCH/FILTER (v1.3) ====================
+  function extractExamTags(exam) {
+    return String(exam.tags || "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+  }
+
+  function populateExamFilterControls() {
+    const subjectSelect = $("exams-subject-filter");
+    const tagContainer = $("exams-tag-filters");
+    if (!subjectSelect || !tagContainer) return;
+
+    const subjects = Array.from(
+      new Set(state.exams.map((e) => (e.subject || "").trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+
+    clearChildren(subjectSelect);
+    subjectSelect.appendChild(el("option", "", "Tất cả môn học")).value = "";
+    subjects.forEach((subj) => {
+      const opt = el("option", "", subj);
+      opt.value = subj;
+      subjectSelect.appendChild(opt);
+    });
+    if (state.selectedSubject && !subjects.includes(state.selectedSubject)) {
+      state.selectedSubject = "";
+    }
+    subjectSelect.value = state.selectedSubject;
+
+    const allTags = Array.from(
+      new Set(state.exams.flatMap((e) => extractExamTags(e)))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+
+    if (state.selectedTag && !allTags.includes(state.selectedTag)) {
+      state.selectedTag = "";
+    }
+
+    clearChildren(tagContainer);
+    if (allTags.length === 0) {
+      tagContainer.classList.add("hidden");
+      tagContainer.classList.remove("flex");
+      return;
+    }
+
+    tagContainer.classList.remove("hidden");
+    tagContainer.classList.add("flex");
+    tagContainer.appendChild(el("span", "text-xs font-medium text-slate-500 mr-1", "Tags:"));
+
+    [{ label: "Tất cả", value: "" }, ...allTags.map((t) => ({ label: t, value: t }))].forEach(
+      (chip) => {
+        const active = state.selectedTag === chip.value;
+        const btn = el(
+          "button",
+          active
+            ? "px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-600 text-white transition"
+            : "px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition",
+          chip.label
+        );
+        btn.type = "button";
+        btn.addEventListener("click", () => {
+          state.selectedTag = chip.value;
+          populateExamFilterControls();
+          renderExamsGrid(getFilteredExams());
+        });
+        tagContainer.appendChild(btn);
+      }
+    );
+  }
+
+  function getFilteredExams() {
+    const q = state.searchQuery.trim().toLowerCase();
+    const subj = state.selectedSubject.trim().toLowerCase();
+    const tag = state.selectedTag.trim().toLowerCase();
+
+    return state.exams.filter((exam) => {
+      if (q) {
+        const hay = `${exam.title || ""} ${exam.description || ""} ${exam.subject || ""} ${exam.tags || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (subj && (exam.subject || "").trim().toLowerCase() !== subj) {
+        return false;
+      }
+      if (tag) {
+        const tags = extractExamTags(exam).map((t) => t.toLowerCase());
+        if (!tags.includes(tag)) return false;
+      }
+      return true;
+    });
+  }
+
   async function loadExams() {
     $("exams-loading").classList.remove("hidden");
     $("exams-error").classList.add("hidden");
@@ -226,7 +361,8 @@
     try {
       const exams = await apiFetch("/api/exams");
       state.exams = exams;
-      renderExamsGrid(exams);
+      populateExamFilterControls();
+      renderExamsGrid(getFilteredExams());
     } catch (err) {
       $("exams-error-text").textContent = `Không thể tải danh sách bộ đề: ${err.message}`;
       $("exams-error").classList.remove("hidden");
@@ -244,11 +380,15 @@
         el(
           "div",
           "col-span-full bg-white border border-slate-200 rounded-xl p-6 text-center text-sm text-slate-500",
-          "Chưa có bộ đề nào trong hệ thống. Hãy tải lên đề cương bên dưới."
+          state.exams.length === 0
+            ? "Chưa có bộ đề nào trong hệ thống. Hãy tải lên đề cương bên dưới."
+            : "Không tìm thấy bộ đề nào khớp với bộ lọc hiện tại."
         )
       );
       return;
     }
+
+    const isLoggedIn = Boolean(state.currentUser);
 
     exams.forEach((exam) => {
       const card = el(
@@ -257,7 +397,7 @@
       );
 
       const top = el("div", "space-y-2");
-      const badgeRow = el("div", "flex items-center justify-between gap-2");
+      const badgeRow = el("div", "flex items-center flex-wrap gap-1.5");
       badgeRow.appendChild(
         el(
           "span",
@@ -265,6 +405,15 @@
           `${exam.total_questions} câu hỏi`
         )
       );
+      if (exam.subject) {
+        badgeRow.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200",
+            exam.subject
+          )
+        );
+      }
       top.appendChild(badgeRow);
       top.appendChild(el("h3", "text-base font-bold text-slate-900 leading-snug break-anywhere", exam.title));
       top.appendChild(
@@ -275,16 +424,58 @@
         )
       );
 
-      const btn = el(
+      const tagsList = extractExamTags(exam);
+      if (tagsList.length > 0) {
+        const tagsWrap = el("div", "flex flex-wrap gap-1 pt-0.5");
+        tagsList.forEach((tagText) => {
+          tagsWrap.appendChild(
+            el(
+              "span",
+              "inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600",
+              `#${tagText}`
+            )
+          );
+        });
+        top.appendChild(tagsWrap);
+      }
+
+      const actions = el("div", "space-y-2");
+      const startBtn = el(
         "button",
         "w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-blue-600 text-white text-sm font-semibold transition",
         "Cấu hình & Làm bài"
       );
-      btn.type = "button";
-      btn.addEventListener("click", () => openExamConfig(exam));
+      startBtn.type = "button";
+      startBtn.addEventListener("click", () => openExamConfig(exam));
+      actions.appendChild(startBtn);
 
+      const subActions = el(
+        "div",
+        isLoggedIn ? "grid grid-cols-2 gap-2" : "flex"
+      );
+      const shareBtn = el(
+        "button",
+        "w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-200 transition",
+        "Chia sẻ"
+      );
+      shareBtn.type = "button";
+      shareBtn.addEventListener("click", () => copyShareLink(exam.id));
+      subActions.appendChild(shareBtn);
+
+      if (isLoggedIn) {
+        const editBtn = el(
+          "button",
+          "w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition",
+          "Sửa đề"
+        );
+        editBtn.type = "button";
+        editBtn.addEventListener("click", () => openManageExam(exam.id));
+        subActions.appendChild(editBtn);
+      }
+
+      actions.appendChild(subActions);
       card.appendChild(top);
-      card.appendChild(btn);
+      card.appendChild(actions);
       grid.appendChild(card);
     });
   }
@@ -331,9 +522,11 @@
 
     const formData = new FormData();
     const customTitle = $("upload-title").value.trim();
-    if (customTitle) {
-      formData.append("title", customTitle);
-    }
+    const customSubject = $("upload-subject").value.trim();
+    const customTags = $("upload-tags").value.trim();
+    if (customTitle) formData.append("title", customTitle);
+    if (customSubject) formData.append("subject", customSubject);
+    if (customTags) formData.append("tags", customTags);
 
     if (state.uploadMode === "file") {
       const file = state.selectedFile;
@@ -418,6 +611,8 @@
       $("upload-success-box").classList.remove("hidden");
       $("upload-raw-text").value = "";
       $("upload-title").value = "";
+      $("upload-subject").value = "";
+      $("upload-tags").value = "";
       $("upload-file-input").value = "";
       updateSelectedFile(null);
     } catch (err) {
@@ -487,16 +682,52 @@
     });
   }
 
+  function updateDurationControlsState() {
+    const unlimited = $("config-unlimited-time").checked;
+    $("config-duration").disabled = unlimited;
+    document.querySelectorAll(".duration-preset").forEach((btn) => {
+      btn.disabled = unlimited;
+    });
+  }
+
   function openExamConfig(examSummary) {
     state.selectedExamSummary = examSummary;
     state.studyLimit = null;
     $("config-total-badge").textContent = `${examSummary.total_questions} câu hỏi`;
+
+    const subjBadge = $("config-subject-badge");
+    if (examSummary.subject) {
+      subjBadge.textContent = examSummary.subject;
+      subjBadge.classList.remove("hidden");
+    } else {
+      subjBadge.classList.add("hidden");
+    }
+
+    const tagsWrap = $("config-tags-list");
+    clearChildren(tagsWrap);
+    const tags = extractExamTags(examSummary);
+    if (tags.length > 0) {
+      tagsWrap.classList.remove("hidden");
+      tagsWrap.classList.add("flex");
+      tags.forEach((t) => {
+        tagsWrap.appendChild(
+          el("span", "px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600", `#${t}`)
+        );
+      });
+    } else {
+      tagsWrap.classList.add("hidden");
+      tagsWrap.classList.remove("flex");
+    }
+
     $("config-exam-title").textContent = examSummary.title;
     $("config-exam-desc").textContent =
       examSummary.description || "Thiết lập tùy chọn trước khi bắt đầu làm bài.";
     $("config-shuffle").checked = false;
+    $("config-shuffle-options").checked = false;
+    $("config-unlimited-time").checked = false;
     const suggestedMinutes = Math.max(10, Math.min(60, Math.ceil(examSummary.total_questions * 0.75)));
     $("config-duration").value = String(suggestedMinutes);
+    updateDurationControlsState();
     $("config-error").classList.add("hidden");
     $("study-config-error").classList.add("hidden");
     $("study-shuffle").checked = true;
@@ -517,14 +748,21 @@
 
   async function startNewExamSession() {
     if (!state.selectedExamSummary) return;
-    const durationMin = parseInt($("config-duration").value, 10);
-    if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > 180) {
-      $("config-error").textContent = "Vui lòng nhập thời gian làm bài từ 1 đến 180 phút.";
-      $("config-error").classList.remove("hidden");
-      return;
+    const unlimitedTime = $("config-unlimited-time").checked;
+    let totalDurationSeconds = 0;
+
+    if (!unlimitedTime) {
+      const durationMin = parseInt($("config-duration").value, 10);
+      if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > 180) {
+        $("config-error").textContent = "Vui lòng nhập thời gian làm bài từ 1 đến 180 phút.";
+        $("config-error").classList.remove("hidden");
+        return;
+      }
+      totalDurationSeconds = durationMin * 60;
     }
 
     const shuffle = $("config-shuffle").checked;
+    const shuffleOptions = $("config-shuffle-options").checked;
     const startBtn = $("btn-start-exam");
     startBtn.disabled = true;
     startBtn.textContent = "Đang tải đề thi...";
@@ -533,7 +771,13 @@
     try {
       const examDetail = await apiFetch(`/api/exams/${state.selectedExamSummary.id}`);
       const questions = shuffle ? shuffleArray(examDetail.questions) : examDetail.questions;
-      const totalDurationSeconds = durationMin * 60;
+      const optionOrderMap = {};
+      if (shuffleOptions) {
+        questions.forEach((q) => {
+          const origKeys = Object.keys(q.options_json || {}).sort();
+          optionOrderMap[String(q.id)] = shuffleArray(origKeys);
+        });
+      }
 
       beginActiveSession({
         examId: examDetail.id,
@@ -543,7 +787,11 @@
         answers: {},
         remainingSeconds: totalDurationSeconds,
         totalDurationSeconds,
+        elapsedSeconds: 0,
+        unlimitedTime,
         shuffle,
+        shuffleOptions,
+        optionOrderMap,
         locked: false,
       });
     } catch (err) {
@@ -565,9 +813,7 @@
 
   function updateTimerDisplay() {
     if (!state.activeSession) return;
-    const sec = state.activeSession.remainingSeconds;
     const box = $("exam-timer-box");
-    box.textContent = formatMMSS(sec);
 
     box.classList.remove(
       "bg-slate-100",
@@ -581,6 +827,15 @@
       "border-rose-300"
     );
 
+    if (state.activeSession.unlimitedTime) {
+      box.textContent = `∞ ${formatMMSS(state.activeSession.elapsedSeconds || 0)}`;
+      box.classList.add("bg-slate-100", "text-slate-900", "border-slate-200");
+      return;
+    }
+
+    const sec = state.activeSession.remainingSeconds;
+    box.textContent = formatMMSS(sec);
+
     if (sec <= 30) {
       box.classList.add("bg-rose-50", "text-rose-700", "border-rose-300");
     } else if (sec <= 120) {
@@ -593,6 +848,16 @@
   function startTimer() {
     stopTimer();
     updateTimerDisplay();
+
+    if (state.activeSession.unlimitedTime) {
+      state.timerInterval = setInterval(() => {
+        if (!state.activeSession || state.activeSession.locked) return;
+        state.activeSession.elapsedSeconds = (state.activeSession.elapsedSeconds || 0) + 1;
+        updateTimerDisplay();
+        saveDraftToStorage();
+      }, 1000);
+      return;
+    }
 
     if (state.activeSession.remainingSeconds <= 0) {
       handleTimeExpired();
@@ -768,12 +1033,22 @@
       renderQuestionBody(contentBox, q.content);
       card.appendChild(contentBox);
 
-      // Options
+      // Options (preserve original key in input.value even when option order is shuffled)
       const optionsWrap = el("div", "space-y-2.5");
-      const optionKeys = Object.keys(q.options_json || {}).sort();
-      optionKeys.forEach((optKey) => {
-        const optText = q.options_json[optKey];
-        const isChecked = selectedSet.has(optKey);
+      const sortedKeys = Object.keys(q.options_json || {}).sort();
+      const mappedOrder =
+        session.shuffleOptions &&
+        session.optionOrderMap &&
+        Array.isArray(session.optionOrderMap[qidKey])
+          ? session.optionOrderMap[qidKey].filter((k) => Object.prototype.hasOwnProperty.call(q.options_json, k))
+          : sortedKeys;
+      const optionKeys = mappedOrder.length === sortedKeys.length ? mappedOrder : sortedKeys;
+      const displayLetters = ["A", "B", "C", "D", "E", "F"];
+
+      optionKeys.forEach((origKey, optIdx) => {
+        const optText = q.options_json[origKey];
+        const isChecked = selectedSet.has(origKey);
+        const visualLabel = displayLetters[optIdx] || origKey;
 
         const label = el(
           "label",
@@ -787,19 +1062,19 @@
         const input = document.createElement("input");
         input.type = isMultiple ? "checkbox" : "radio";
         input.name = `question_${q.id}`;
-        input.value = optKey;
+        input.value = origKey;
         input.checked = isChecked;
         input.disabled = Boolean(session.locked);
         input.className = "mt-0.5 w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 shrink-0";
 
         input.addEventListener("change", () => {
-          handleOptionChange(q.id, isMultiple, optKey, input.checked, optionsWrap);
+          handleOptionChange(q.id, isMultiple, origKey, input.checked, optionsWrap);
         });
 
         const keyBadge = el(
           "span",
           "font-bold text-xs sm:text-sm text-slate-700 shrink-0 mt-0.5",
-          `${optKey}.`
+          `${visualLabel}.`
         );
         const textSpan = el(
           "span",
@@ -892,7 +1167,9 @@
     submitBtn.textContent = "Đang chấm điểm...";
 
     const session = state.activeSession;
-    const elapsed = Math.max(0, session.totalDurationSeconds - session.remainingSeconds);
+    const elapsed = session.unlimitedTime
+      ? session.elapsedSeconds || 0
+      : Math.max(0, session.totalDurationSeconds - session.remainingSeconds);
 
     const payload = {
       user_answers_json: session.answers,
@@ -1569,6 +1846,10 @@
       avatarEl.removeAttribute("src");
       avatarEl.classList.add("hidden");
     }
+
+    if (state.exams.length > 0) {
+      renderExamsGrid(getFilteredExams());
+    }
   }
 
   async function loadAuthConfig() {
@@ -1670,25 +1951,47 @@
 
   function setAuthModalMode(mode, emailOpt = "") {
     $("login-error").classList.add("hidden");
+    $("login-success").classList.add("hidden");
     $("btn-login-goto-otp").classList.add("hidden");
     $("register-error").classList.add("hidden");
     $("google-signin-error").classList.add("hidden");
     $("otp-error").classList.add("hidden");
     $("otp-info").classList.add("hidden");
+    $("forgot-error").classList.add("hidden");
+    $("reset-error").classList.add("hidden");
+    $("reset-info").classList.add("hidden");
 
-    const isOtp = mode === "otp";
-    $("auth-tabs").classList.toggle("hidden", isOtp);
-    $("auth-google-section").classList.toggle("hidden", isOtp);
+    const showTabsAndGoogle = mode === "login" || mode === "register";
+    $("auth-tabs").classList.toggle("hidden", !showTabsAndGoogle);
+    $("auth-google-section").classList.toggle("hidden", !showTabsAndGoogle);
     $("form-login").classList.toggle("hidden", mode !== "login");
     $("form-register").classList.toggle("hidden", mode !== "register");
-    $("form-verify-otp").classList.toggle("hidden", !isOtp);
+    $("form-verify-otp").classList.toggle("hidden", mode !== "otp");
+    $("form-forgot-password").classList.toggle("hidden", mode !== "forgot");
+    $("form-reset-password").classList.toggle("hidden", mode !== "reset");
 
-    if (isOtp) {
+    if (mode === "otp") {
       $("auth-modal-title").textContent = "Xác thực OTP";
       if (emailOpt) state.pendingOtpEmail = emailOpt;
       $("otp-target-info").textContent =
         `Nhập mã OTP 6 chữ số đã được gửi tới email: ${state.pendingOtpEmail} (hiệu lực 5 phút).`;
       $("otp-code-input").value = "";
+      return;
+    }
+
+    if (mode === "forgot") {
+      $("auth-modal-title").textContent = "Quên mật khẩu";
+      if (emailOpt) $("forgot-email").value = emailOpt;
+      return;
+    }
+
+    if (mode === "reset") {
+      $("auth-modal-title").textContent = "Đặt lại mật khẩu";
+      if (emailOpt) state.forgotEmail = emailOpt;
+      $("reset-target-info").textContent =
+        `Nhập mã OTP 6 số đã gửi tới ${state.forgotEmail} và mật khẩu mới.`;
+      $("reset-otp-input").value = "";
+      $("reset-new-password").value = "";
       return;
     }
 
@@ -1705,7 +2008,7 @@
   function openAuthModal(mode = "login", emailOpt = "") {
     setAuthModalMode(mode, emailOpt);
     $("auth-modal").classList.remove("hidden");
-    if (mode !== "otp") {
+    if (mode === "login" || mode === "register") {
       renderGoogleSignInButton();
     }
   }
@@ -1857,11 +2160,111 @@
     }
   }
 
+  async function handleForgotPasswordSubmit(event) {
+    event.preventDefault();
+    const errBox = $("forgot-error");
+    const submitBtn = $("btn-forgot-submit");
+    errBox.classList.add("hidden");
+
+    const email = $("forgot-email").value.trim().toLowerCase();
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang gửi mã OTP...";
+
+    try {
+      const res = await apiFetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      state.forgotEmail = res.email || email;
+      setAuthModalMode("reset", state.forgotEmail);
+      $("reset-info").textContent = res.message || "Mã OTP đã được gửi tới email của bạn.";
+      $("reset-info").classList.remove("hidden");
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Gửi mã OTP đặt lại mật khẩu";
+    }
+  }
+
+  async function handleResetPasswordSubmit(event) {
+    event.preventDefault();
+    const errBox = $("reset-error");
+    const infoBox = $("reset-info");
+    const submitBtn = $("btn-reset-submit");
+    errBox.classList.add("hidden");
+    infoBox.classList.add("hidden");
+
+    const otpCode = $("reset-otp-input").value.trim();
+    const newPassword = $("reset-new-password").value;
+    if (!/^\d{6}$/.test(otpCode)) {
+      errBox.textContent = "Vui lòng nhập đủ 6 chữ số mã OTP.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang đặt lại mật khẩu...";
+
+    try {
+      const res = await apiFetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: state.forgotEmail,
+          otp_code: otpCode,
+          new_password: newPassword,
+        }),
+      });
+      setAuthModalMode("login");
+      $("login-email").value = state.forgotEmail;
+      $("login-password").value = "";
+      $("login-success").textContent =
+        res.message || "Đặt lại mật khẩu thành công! Vui lòng đăng nhập.";
+      $("login-success").classList.remove("hidden");
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Đặt lại mật khẩu";
+    }
+  }
+
+  async function handleResendResetOtp() {
+    if (!state.forgotEmail) return;
+    const btn = $("btn-reset-resend");
+    const errBox = $("reset-error");
+    const infoBox = $("reset-info");
+    errBox.classList.add("hidden");
+    infoBox.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Đang gửi lại...";
+
+    try {
+      const res = await apiFetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: state.forgotEmail }),
+      });
+      infoBox.textContent = res.message || "Đã gửi lại mã OTP mới.";
+      infoBox.classList.remove("hidden");
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Gửi lại mã OTP";
+    }
+  }
+
   function handleLogout() {
     setAuthToken("");
     state.currentUser = null;
     updateAuthHeaderUI();
-    if (state.currentView === "view-history") {
+    if (state.currentView === "view-history" || state.currentView === "view-manage-exam") {
       goHome();
     }
   }
@@ -2007,6 +2410,273 @@
     }
   }
 
+  // ==================== MANAGE / EDIT EXAM VIEW (v1.3) ====================
+  async function openManageExam(examId) {
+    if (!state.currentUser) {
+      openAuthModal("login");
+      return;
+    }
+    stopTimer();
+    $("manage-exam-status").classList.add("hidden");
+    $("manage-error").classList.add("hidden");
+    $("manage-loading").classList.remove("hidden");
+    clearChildren($("manage-questions-list"));
+    showView("view-manage-exam");
+
+    try {
+      const data = await apiFetch(`/api/exams/${examId}/study?shuffle=false`);
+      state.manageExam = data;
+      $("manage-total-badge").textContent = `${data.total_questions} câu hỏi`;
+      $("manage-exam-title").value = data.title || "";
+      $("manage-exam-subject").value = data.subject || "";
+      $("manage-exam-tags").value = data.tags || "";
+      $("manage-exam-desc").value = data.description || "";
+      renderManageQuestions(data.questions || []);
+    } catch (err) {
+      $("manage-error").textContent = `Không thể tải dữ liệu chỉnh sửa đề: ${err.message}`;
+      $("manage-error").classList.remove("hidden");
+    } finally {
+      $("manage-loading").classList.add("hidden");
+    }
+  }
+
+  function renderManageQuestions(questions) {
+    const container = $("manage-questions-list");
+    clearChildren(container);
+
+    if (!questions || questions.length === 0) {
+      container.appendChild(
+        el(
+          "div",
+          "bg-white border border-slate-200 rounded-2xl p-6 text-center text-sm text-slate-500",
+          "Bộ đề này chưa còn câu hỏi nào."
+        )
+      );
+      return;
+    }
+
+    questions.forEach((q, idx) => {
+      const card = el("article", "bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4");
+      card.id = `manage-q-card-${q.id}`;
+
+      const topRow = el("div", "flex items-center justify-between gap-2 flex-wrap");
+      topRow.appendChild(
+        el(
+          "span",
+          "inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white",
+          `Câu ${idx + 1} (ID #${q.id})`
+        )
+      );
+      const deleteBtn = el(
+        "button",
+        "px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition",
+        "Xóa câu hỏi"
+      );
+      deleteBtn.type = "button";
+      topRow.appendChild(deleteBtn);
+      card.appendChild(topRow);
+
+      // Content textarea
+      const contentGroup = el("div", "space-y-1");
+      contentGroup.appendChild(el("label", "block text-xs font-semibold text-slate-700", "Nội dung câu hỏi"));
+      const contentInput = document.createElement("textarea");
+      contentInput.rows = 3;
+      contentInput.value = q.content || "";
+      contentInput.className =
+        "w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500";
+      contentGroup.appendChild(contentInput);
+      card.appendChild(contentGroup);
+
+      // Options + correct answer checkboxes
+      const optsGroup = el("div", "space-y-2");
+      optsGroup.appendChild(
+        el("p", "text-xs font-semibold text-slate-700", "Các phương án & Đáp án đúng (tích chọn để đánh dấu đúng)")
+      );
+      const optInputs = {};
+      const correctChecks = {};
+      const correctSet = new Set(q.correct_answers || []);
+      const optKeys = Object.keys(q.options_json || {}).sort();
+
+      optKeys.forEach((key) => {
+        const row = el("div", "flex items-center gap-2");
+        const chkLabel = el("label", "flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 border border-slate-200 cursor-pointer shrink-0");
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = correctSet.has(key);
+        chk.className = "w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500";
+        chkLabel.appendChild(chk);
+        chkLabel.appendChild(el("span", "text-xs font-bold text-slate-800", key));
+        correctChecks[key] = chk;
+
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.value = q.options_json[key] || "";
+        inp.className =
+          "flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500";
+        optInputs[key] = inp;
+
+        row.appendChild(chkLabel);
+        row.appendChild(inp);
+        optsGroup.appendChild(row);
+      });
+      card.appendChild(optsGroup);
+
+      // Explanation textarea
+      const expGroup = el("div", "space-y-1");
+      expGroup.appendChild(el("label", "block text-xs font-semibold text-slate-700", "Giải thích / Ghi chú hiệu đính (tùy chọn)"));
+      const expInput = document.createElement("textarea");
+      expInput.rows = 2;
+      expInput.value = q.explanation || "";
+      expInput.placeholder = "Nhập giải thích nếu có...";
+      expInput.className =
+        "w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500";
+      expGroup.appendChild(expInput);
+      card.appendChild(expGroup);
+
+      const statusLine = el("div", "hidden rounded-xl p-2.5 text-xs");
+      card.appendChild(statusLine);
+
+      const saveRow = el("div", "flex justify-end");
+      const saveBtn = el(
+        "button",
+        "px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-xs sm:text-sm font-semibold shadow-sm transition",
+        "Lưu câu hỏi"
+      );
+      saveBtn.type = "button";
+      saveRow.appendChild(saveBtn);
+      card.appendChild(saveRow);
+
+      saveBtn.addEventListener("click", async () => {
+        statusLine.classList.add("hidden");
+        const optionsPayload = {};
+        const selectedAnswers = [];
+        optKeys.forEach((k) => {
+          const val = optInputs[k].value.trim();
+          if (val) {
+            optionsPayload[k] = val;
+            if (correctChecks[k].checked) selectedAnswers.push(k);
+          }
+        });
+
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Đang lưu...";
+        try {
+          const updated = await apiFetch(`/api/questions/${q.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              content: contentInput.value,
+              options_json: optionsPayload,
+              correct_answers_json: selectedAnswers,
+              explanation: expInput.value.trim() || null,
+            }),
+          });
+          q.content = updated.content;
+          q.options_json = updated.options_json;
+          q.correct_answers = updated.correct_answers;
+          q.explanation = updated.explanation;
+
+          statusLine.className = "rounded-xl p-2.5 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800";
+          statusLine.textContent = "Đã lưu thay đổi câu hỏi!";
+          statusLine.classList.remove("hidden");
+        } catch (err) {
+          statusLine.className = "rounded-xl p-2.5 text-xs bg-rose-50 border border-rose-200 text-rose-800";
+          statusLine.textContent = err.message;
+          statusLine.classList.remove("hidden");
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Lưu câu hỏi";
+        }
+      });
+
+      deleteBtn.addEventListener("click", () => {
+        openConfirmModal(
+          "Xóa câu hỏi",
+          `Bạn có chắc chắn muốn xóa Câu ${idx + 1} khỏi bộ đề này không?`,
+          "Xóa câu hỏi",
+          async () => {
+            try {
+              const delRes = await apiFetch(`/api/questions/${q.id}`, { method: "DELETE" });
+              state.manageExam.questions = (state.manageExam.questions || []).filter((item) => item.id !== q.id);
+              state.manageExam.total_questions = delRes.total_questions;
+              $("manage-total-badge").textContent = `${delRes.total_questions} câu hỏi`;
+              renderManageQuestions(state.manageExam.questions);
+              await loadExams();
+              showToast("Đã xóa câu hỏi!");
+            } catch (err) {
+              statusLine.className = "rounded-xl p-2.5 text-xs bg-rose-50 border border-rose-200 text-rose-800";
+              statusLine.textContent = `Không thể xóa câu hỏi: ${err.message}`;
+              statusLine.classList.remove("hidden");
+            }
+          }
+        );
+      });
+
+      container.appendChild(card);
+    });
+  }
+
+  async function handleManageSaveExam(event) {
+    event.preventDefault();
+    if (!state.manageExam) return;
+    const statusBox = $("manage-exam-status");
+    const saveBtn = $("btn-manage-save-exam");
+    statusBox.classList.add("hidden");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Đang lưu...";
+
+    try {
+      const updated = await apiFetch(`/api/exams/${state.manageExam.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: $("manage-exam-title").value.trim(),
+          subject: $("manage-exam-subject").value.trim() || null,
+          tags: $("manage-exam-tags").value.trim() || null,
+          description: $("manage-exam-desc").value.trim() || null,
+        }),
+      });
+      state.manageExam.title = updated.title;
+      state.manageExam.subject = updated.subject;
+      state.manageExam.tags = updated.tags;
+      state.manageExam.description = updated.description;
+      await loadExams();
+      statusBox.className = "rounded-xl p-3 text-xs sm:text-sm bg-emerald-50 border border-emerald-200 text-emerald-800";
+      statusBox.textContent = "Đã cập nhật thông tin bộ đề thành công!";
+      statusBox.classList.remove("hidden");
+    } catch (err) {
+      statusBox.className = "rounded-xl p-3 text-xs sm:text-sm bg-rose-50 border border-rose-200 text-rose-800";
+      statusBox.textContent = err.message;
+      statusBox.classList.remove("hidden");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Lưu thông tin đề";
+    }
+  }
+
+  function handleManageDeleteExam() {
+    if (!state.manageExam) return;
+    const examId = state.manageExam.id;
+    const examTitle = state.manageExam.title;
+    openConfirmModal(
+      "Xóa bộ đề thi",
+      `Bạn có chắc chắn muốn xóa toàn bộ đề "${examTitle}" và tất cả câu hỏi bên trong không? Hành động này không thể hoàn tác.`,
+      "Xóa bộ đề",
+      async () => {
+        try {
+          await apiFetch(`/api/exams/${examId}`, { method: "DELETE" });
+          state.manageExam = null;
+          await loadExams();
+          goHome();
+          showToast("Đã xóa bộ đề!");
+        } catch (err) {
+          $("manage-error").textContent = `Không thể xóa bộ đề: ${err.message}`;
+          $("manage-error").classList.remove("hidden");
+        }
+      }
+    );
+  }
+
   // ==================== NAVIGATION & EVENTS ====================
   function goHome() {
     stopTimer();
@@ -2022,6 +2692,16 @@
     $("nav-home-btn").addEventListener("click", goHome);
     $("btn-refresh-exams").addEventListener("click", loadExams);
     $("btn-retry-exams").addEventListener("click", loadExams);
+
+    // Home search & filter (v1.3)
+    $("exams-search-input").addEventListener("input", (e) => {
+      state.searchQuery = e.target.value || "";
+      renderExamsGrid(getFilteredExams());
+    });
+    $("exams-subject-filter").addEventListener("change", (e) => {
+      state.selectedSubject = e.target.value || "";
+      renderExamsGrid(getFilteredExams());
+    });
 
     // Draft resume / discard
     $("btn-resume-draft").addEventListener("click", () => {
@@ -2064,6 +2744,10 @@
 
     // Config view
     $("btn-config-back").addEventListener("click", goHome);
+    $("btn-config-share").addEventListener("click", () => {
+      if (state.selectedExamSummary) copyShareLink(state.selectedExamSummary.id);
+    });
+    $("config-unlimited-time").addEventListener("change", updateDurationControlsState);
     $("tab-mode-exam").addEventListener("click", () => setConfigModeTab("exam"));
     $("tab-mode-study").addEventListener("click", () => setConfigModeTab("study"));
     $("study-style-practice").addEventListener("click", () => setStudyStyle("practice"));
@@ -2071,6 +2755,7 @@
     $("btn-start-study").addEventListener("click", startStudySession);
     document.querySelectorAll(".duration-preset").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if ($("config-unlimited-time").checked) return;
         $("config-duration").value = btn.dataset.minutes;
       });
     });
@@ -2177,25 +2862,58 @@
     $("form-verify-otp").addEventListener("submit", handleVerifyOtpSubmit);
     $("btn-resend-otp").addEventListener("click", handleResendOtp);
     $("btn-otp-back").addEventListener("click", () => setAuthModalMode("register"));
+    $("btn-login-forgot").addEventListener("click", () => {
+      setAuthModalMode("forgot", $("login-email").value.trim().toLowerCase());
+    });
+    $("form-forgot-password").addEventListener("submit", handleForgotPasswordSubmit);
+    $("btn-forgot-back").addEventListener("click", () => setAuthModalMode("login"));
+    $("form-reset-password").addEventListener("submit", handleResetPasswordSubmit);
+    $("btn-reset-resend").addEventListener("click", handleResendResetOtp);
+    $("btn-reset-back").addEventListener("click", () => setAuthModalMode("login"));
 
     // History view (v1.2)
     $("btn-history-refresh").addEventListener("click", loadHistoryList);
     $("btn-history-home").addEventListener("click", goHome);
+
+    // Manage exam view (v1.3)
+    $("btn-manage-back").addEventListener("click", goHome);
+    $("manage-exam-form").addEventListener("submit", handleManageSaveExam);
+    $("btn-manage-delete-exam").addEventListener("click", handleManageDeleteExam);
   }
 
-  function init() {
+  async function init() {
     bindEvents();
-    loadExams();
     loadAuthConfig();
     loadCurrentUser();
+
+    const examsPromise = loadExams();
 
     // AC-02.3: Automatically restore active exam session on F5 / page reload
     const savedDraft = loadDraftFromStorage();
     if (savedDraft) {
       beginActiveSession(savedDraft);
-    } else {
-      updateHomeDraftBanner();
-      showView("view-home");
+      return;
+    }
+
+    updateHomeDraftBanner();
+    showView("view-home");
+
+    // Deep-link support: /?exam=<id> opens Config view directly (v1.3)
+    const examParam = new URLSearchParams(window.location.search).get("exam");
+    const targetExamId = examParam ? parseInt(examParam, 10) : NaN;
+    if (Number.isFinite(targetExamId) && targetExamId > 0) {
+      await examsPromise;
+      const found = state.exams.find((e) => e.id === targetExamId);
+      if (found) {
+        openExamConfig(found);
+      } else {
+        try {
+          const detail = await apiFetch(`/api/exams/${targetExamId}`);
+          openExamConfig(detail);
+        } catch (_) {
+          showToast("Không tìm thấy bộ đề được chia sẻ.");
+        }
+      }
     }
   }
 

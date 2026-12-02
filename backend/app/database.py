@@ -33,9 +33,17 @@ Base = declarative_base()
 
 
 def ensure_schema_migrations(target_engine=engine) -> None:
-    """Safely add v1.2 columns to existing users and attempts tables on SQLite/PostgreSQL."""
+    """Safely add v1.2/v1.3 columns to existing tables on SQLite/PostgreSQL."""
     inspector = inspect(target_engine)
     statements: list[str] = []
+
+    if inspector.has_table("exams"):
+        exam_cols = {col["name"] for col in inspector.get_columns("exams")}
+        if "subject" not in exam_cols:
+            statements.append("ALTER TABLE exams ADD COLUMN subject VARCHAR(255)")
+            statements.append("CREATE INDEX IF NOT EXISTS ix_exams_subject ON exams (subject)")
+        if "tags" not in exam_cols:
+            statements.append("ALTER TABLE exams ADD COLUMN tags VARCHAR(500)")
 
     if inspector.has_table("users"):
         user_cols = {col["name"] for col in inspector.get_columns("users")}

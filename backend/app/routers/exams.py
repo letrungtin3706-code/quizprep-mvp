@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
-from app.auth_utils import get_optional_current_user
+from app.auth_utils import get_current_user, get_optional_current_user
 from app.database import get_db
 from app.models import Attempt, Exam, Question, User
 from app.parser import ParsedExam, parse_docx_bytes, parse_text
@@ -18,8 +18,11 @@ from app.schemas import (
     ExamStudyResponse,
     ExamSubmitRequest,
     ExamSummary,
+    ExamUpdateRequest,
     ExamUploadResponse,
+    MessageResponse,
     QuestionResultDetail,
+    QuestionUpdateRequest,
     StudyQuestionItem,
     UploadedExamItem,
 )
@@ -101,10 +104,43 @@ def download_sample_file():
     )
 
 
+def _normalize_optional_text(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _normalize_tags(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    return ", ".join(parts) if parts else None
+
+
 @router.get("/exams", response_model=list[ExamSummary])
-def list_exams(db: Session = Depends(get_db)):
-    """Get all available exams (id, title, description, total_questions)."""
-    return db.query(Exam).order_by(Exam.id.asc()).all()
+def list_exams(
+    q: Optional[str] = Query(default=None, description="Tìm kiếm theo tên bộ đề"),
+    subject: Optional[str] = Query(default=None, description="Lọc theo môn học"),
+    tag: Optional[str] = Query(default=None, description="Lọc theo tag"),
+    db: Session = Depends(get_db),
+):
+    """Get all available exams with optional title, subject, and tag filters."""
+    query = db.query(Exam)
+    if q and q.strip():
+        query = query.filter(Exam.title.ilike(f"%{q.strip()}%"))
+    if subject and subject.strip():
+        query = query.filter(Exam.subject.ilike(subject.strip()))
+
+    exams = query.order_by(Exam.id.asc()).all()
+    if tag and tag.strip():
+        target_tag = tag.strip().lower()
+        exams = [
+            e
+            for e in exams
+            if any(t.strip().lower() == target_tag for t in (e.tags or "").split(",") if t.strip())
+        ]
+    return exams
 
 
 @router.post("/exams/upload", response_model=ExamUploadResponse, status_code=status.HTTP_201_CREATED)
@@ -112,6 +148,8 @@ async def upload_exam(
     file: Optional[UploadFile] = File(default=None),
     raw_text: Optional[str] = Form(default=None),
     title: Optional[str] = Form(default=None),
+    subject: Optional[str] = Form(default=None),
+    tags: Optional[str] = Form(default=None),
     db: Session = Depends(get_db),
 ):
     """Upload a .docx/.txt file or paste raw text to parse into one or more exams."""
@@ -179,7 +217,9 @@ async def upload_exam(
             ),
         )
 
-    created_exams = save_parsed_exams(db, valid_sections)
+    clean_subject = _normalize_optional_text(subject)
+    clean_tags = _normalize_tags(tags)
+    created_exams = save_parsed_exams(db, valid_sections, subject=clean_subject, tags=clean_tags)
     all_warnings: list[str] = []
     exam_items: list[UploadedExamItem] = []
     multi_section = len(created_exams) > 1
@@ -195,6 +235,8 @@ async def upload_exam(
                 exam_id=exam_obj.id,
                 title=exam_obj.title,
                 description=exam_obj.description,
+                subject=exam_obj.subject,
+                tags=exam_obj.tags,
                 total_questions=exam_obj.total_questions,
                 warnings=sec.warnings,
             )
@@ -383,7 +425,131 @@ def get_exam_study_materials(
         id=exam.id,
         title=exam.title,
         description=exam.description,
+        subject=exam.subject,
+        tags=exam.tags,
         total_questions=len(exam.questions),
         study_count=len(items),
         questions=items,
     )
+
+
+@router.put("/exams/{exam_id}", response_model=ExamSummary)
+def update_exam(
+    exam_id: int,
+    payload: ExamUpdateRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update exam metadata (title, description, subject, tags) for authenticated users."""
+    exam = db.query(Exam).filter(Exam.id == exam_id).first()
+    if exam is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy bộ đề thi.",
+        )
+
+    fields_set = payload.model_fields_set
+    if "title" in fields_set and payload.title is not None:
+        exam.title = payload.title
+    if "description" in fields_set:
+        exam.description = _normalize_optional_text(payload.description)
+    if "subject" in fields_set:
+        exam.subject = _normalize_optional_text(payload.subject)
+    if "tags" in fields_set:
+        exam.tags = _normalize_tags(payload.tags)
+
+    db.commit()
+    db.refresh(exam)
+    return exam
+
+
+@router.delete("/exams/{exam_id}", response_model=MessageResponse)
+def delete_exam(
+    exam_id: int,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete an exam and its cascade-linked questions/attempts."""
+    exam = db.query(Exam).filter(Exam.id == exam_id).first()
+    if exam is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy bộ đề thi.",
+        )
+
+    db.delete(exam)
+    db.commit()
+    return MessageResponse(message="Đã xóa bộ đề thi thành công.")
+
+
+@router.put("/questions/{question_id}", response_model=StudyQuestionItem)
+def update_question(
+    question_id: int,
+    payload: QuestionUpdateRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update a question's content, options, correct answers, and explanation."""
+    question = db.query(Question).filter(Question.id == question_id).first()
+    if question is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy câu hỏi.",
+        )
+
+    missing_keys = [ans for ans in payload.correct_answers_json if ans not in payload.options_json]
+    if missing_keys:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Đáp án đúng ({', '.join(missing_keys)}) không tồn tại trong danh sách phương án.",
+        )
+
+    question.content = payload.content
+    question.options_json = payload.options_json
+    question.correct_answers_json = payload.correct_answers_json
+    question.question_type = "multiple" if len(payload.correct_answers_json) >= 2 else "single"
+    question.explanation = _normalize_optional_text(payload.explanation)
+
+    db.commit()
+    db.refresh(question)
+    return StudyQuestionItem(
+        id=question.id,
+        order_index=question.order_index,
+        content=question.content,
+        options_json=question.options_json,
+        question_type=question.question_type,  # type: ignore[arg-type]
+        correct_answers=list(question.correct_answers_json or []),
+        explanation=question.explanation,
+    )
+
+
+@router.delete("/questions/{question_id}")
+def delete_question(
+    question_id: int,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a single question and recalculate parent exam's total_questions."""
+    question = db.query(Question).filter(Question.id == question_id).first()
+    if question is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy câu hỏi.",
+        )
+
+    exam_id = question.exam_id
+    db.delete(question)
+    db.flush()
+
+    remaining = db.query(Question).filter(Question.exam_id == exam_id).count()
+    exam = db.query(Exam).filter(Exam.id == exam_id).first()
+    if exam is not None:
+        exam.total_questions = remaining
+
+    db.commit()
+    return {
+        "message": "Đã xóa câu hỏi khỏi bộ đề.",
+        "question_id": question_id,
+        "exam_id": exam_id,
+        "total_questions": remaining,
+    }

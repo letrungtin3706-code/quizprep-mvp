@@ -151,6 +151,26 @@
           </button>
         </div>
 
+        <!-- Search & Subject/Tag Filter Bar (v1.3) -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-sm space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-2.5">
+            <input
+              id="exams-search-input"
+              type="search"
+              placeholder="Tìm kiếm bộ đề theo tên..."
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <select
+              id="exams-subject-filter"
+              aria-label="Lọc theo môn học"
+              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Tất cả môn học</option>
+            </select>
+          </div>
+          <div id="exams-tag-filters" class="hidden flex-wrap items-center gap-1.5"></div>
+        </div>
+
         <div id="exams-loading" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <div class="h-40 rounded-xl bg-white border border-slate-200 p-5 animate-pulse"></div>
           <div class="h-40 rounded-xl bg-white border border-slate-200 p-5 animate-pulse"></div>
@@ -212,17 +232,43 @@
         </div>
 
         <form id="upload-form" class="space-y-4">
-          <div>
-            <label for="upload-title" class="block text-sm font-medium text-slate-700 mb-1.5">
-              Tên bộ đề (tùy chọn)
-            </label>
-            <input
-              id="upload-title"
-              type="text"
-              maxlength="255"
-              placeholder="Ví dụ: Ôn tập Chương 1 - Mạng máy tính"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label for="upload-title" class="block text-sm font-medium text-slate-700 mb-1.5">
+                Tên bộ đề (tùy chọn)
+              </label>
+              <input
+                id="upload-title"
+                type="text"
+                maxlength="255"
+                placeholder="Ví dụ: Ôn tập Chương 1"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label for="upload-subject" class="block text-sm font-medium text-slate-700 mb-1.5">
+                Môn học / Danh mục (tùy chọn)
+              </label>
+              <input
+                id="upload-subject"
+                type="text"
+                maxlength="255"
+                placeholder="Ví dụ: Lập trình Web"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label for="upload-tags" class="block text-sm font-medium text-slate-700 mb-1.5">
+                Tags (tùy chọn, cách bởi dấu phẩy)
+              </label>
+              <input
+                id="upload-tags"
+                type="text"
+                maxlength="500"
+                placeholder="Ví dụ: PHP, MySQL, Giữa kỳ"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+            </div>
           </div>
 
           <!-- File Panel -->
@@ -311,9 +357,22 @@
 
       <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm space-y-6">
         <div class="space-y-2 border-b border-slate-100 pb-4">
-          <span id="config-total-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"></span>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="config-total-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"></span>
+              <span id="config-subject-badge" class="hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"></span>
+            </div>
+            <button
+              id="btn-config-share"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 transition"
+            >
+              Chia sẻ link
+            </button>
+          </div>
           <h2 id="config-exam-title" class="text-xl sm:text-2xl font-bold text-slate-900"></h2>
           <p id="config-exam-desc" class="text-sm text-slate-600"></p>
+          <div id="config-tags-list" class="hidden flex-wrap gap-1.5 pt-1"></div>
         </div>
 
         <!-- Mode Switcher: Exam Mode vs Study Mode (v1.1) -->
@@ -336,20 +395,26 @@
 
         <!-- Panel 1: Exam Mode Config -->
         <div id="panel-config-exam" class="space-y-5">
-          <div class="space-y-5">
-            <!-- Shuffle Toggle -->
-            <div class="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="space-y-3.5">
+            <!-- 1. Shuffle Question Order -->
+            <label class="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
               <div>
                 <p class="text-sm font-semibold text-slate-900">Trộn thứ tự câu hỏi</p>
                 <p class="text-xs text-slate-500 mt-0.5">Xáo trộn ngẫu nhiên vị trí các câu hỏi khi bắt đầu làm bài</p>
               </div>
-              <label class="relative inline-flex items-center cursor-pointer shrink-0">
-                <input id="config-shuffle" type="checkbox" class="sr-only peer" />
-                <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
-              </label>
-            </div>
+              <input id="config-shuffle" type="checkbox" class="w-5 h-5 rounded text-blue-600 border-slate-300 focus:ring-blue-500 shrink-0" />
+            </label>
 
-            <!-- Duration Setting -->
+            <!-- 2. Shuffle Option Order (A/B/C/D) -->
+            <label class="flex items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <div>
+                <p class="text-sm font-semibold text-slate-900">Trộn thứ tự đáp án (A/B/C/D)</p>
+                <p class="text-xs text-slate-500 mt-0.5">Đảo vị trí các lựa chọn hiển thị mà vẫn chấm chính xác theo đáp án gốc</p>
+              </div>
+              <input id="config-shuffle-options" type="checkbox" class="w-5 h-5 rounded text-blue-600 border-slate-300 focus:ring-blue-500 shrink-0" />
+            </label>
+
+            <!-- 3. Duration Setting + Unlimited Option -->
             <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
@@ -363,19 +428,23 @@
                     min="1"
                     max="180"
                     value="30"
-                    class="w-24 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    class="w-24 px-3 py-1.5 rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400 text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <span class="text-sm text-slate-600">phút</span>
                 </div>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button type="button" data-minutes="1" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">1 phút (Test)</button>
-                <button type="button" data-minutes="10" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">10 phút</button>
-                <button type="button" data-minutes="15" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">15 phút</button>
-                <button type="button" data-minutes="30" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">30 phút</button>
-                <button type="button" data-minutes="45" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">45 phút</button>
-                <button type="button" data-minutes="60" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 transition">60 phút</button>
+                <button type="button" data-minutes="1" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 disabled:opacity-50 transition">1 phút (Test)</button>
+                <button type="button" data-minutes="10" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 disabled:opacity-50 transition">10 phút</button>
+                <button type="button" data-minutes="15" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 disabled:opacity-50 transition">15 phút</button>
+                <button type="button" data-minutes="30" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 disabled:opacity-50 transition">30 phút</button>
+                <button type="button" data-minutes="45" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 disabled:opacity-50 transition">45 phút</button>
+                <button type="button" data-minutes="60" class="duration-preset px-3 py-1 rounded-lg text-xs font-medium bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-600 disabled:opacity-50 transition">60 phút</button>
               </div>
+              <label class="flex items-center gap-2.5 pt-2 border-t border-slate-200 cursor-pointer">
+                <input id="config-unlimited-time" type="checkbox" class="w-4 h-4 rounded text-blue-600 border-slate-300 focus:ring-blue-500" />
+                <span class="text-xs sm:text-sm font-medium text-slate-800">Không giới hạn thời gian làm bài</span>
+              </label>
             </div>
           </div>
 
@@ -891,6 +960,95 @@
         <div id="history-list" class="space-y-3"></div>
       </div>
     </section>
+
+    <!-- ==================== VIEW 8: MANAGE / EDIT EXAM (v1.3) ==================== -->
+    <section id="view-manage-exam" class="hidden max-w-4xl mx-auto space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <button
+          id="btn-manage-back"
+          type="button"
+          class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 transition"
+        >
+          ← Quay lại danh sách bộ đề
+        </button>
+        <button
+          id="btn-manage-delete-exam"
+          type="button"
+          class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs sm:text-sm font-semibold transition"
+        >
+          Xóa bộ đề này
+        </button>
+      </div>
+
+      <!-- Exam Metadata Editor -->
+      <form id="manage-exam-form" class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+        <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-100 pb-3">
+          <h2 class="text-lg sm:text-xl font-bold text-slate-900">Chỉnh sửa thông tin bộ đề</h2>
+          <span id="manage-total-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"></span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="sm:col-span-2">
+            <label for="manage-exam-title" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Tên bộ đề</label>
+            <input
+              id="manage-exam-title"
+              type="text"
+              required
+              maxlength="255"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label for="manage-exam-subject" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Môn học / Danh mục</label>
+            <input
+              id="manage-exam-subject"
+              type="text"
+              maxlength="255"
+              placeholder="Ví dụ: Lập trình Web"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label for="manage-exam-tags" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Tags (cách nhau bởi dấu phẩy)</label>
+            <input
+              id="manage-exam-tags"
+              type="text"
+              maxlength="500"
+              placeholder="Ví dụ: PHP, MySQL"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div class="sm:col-span-2">
+            <label for="manage-exam-desc" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Mô tả ngắn</label>
+            <textarea
+              id="manage-exam-desc"
+              rows="2"
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            ></textarea>
+          </div>
+        </div>
+
+        <div id="manage-exam-status" class="hidden rounded-xl p-3 text-xs sm:text-sm"></div>
+
+        <div class="flex justify-end">
+          <button
+            id="btn-manage-save-exam"
+            type="submit"
+            class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Lưu thông tin đề
+          </button>
+        </div>
+      </form>
+
+      <!-- Questions Editor List -->
+      <div class="space-y-3">
+        <h3 class="text-base sm:text-lg font-bold text-slate-900">Danh sách câu hỏi</h3>
+        <div id="manage-loading" class="hidden h-32 rounded-2xl bg-white border border-slate-200 animate-pulse"></div>
+        <div id="manage-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800"></div>
+        <div id="manage-questions-list" class="space-y-4"></div>
+      </div>
+    </section>
   </main>
 
   <!-- Auth Modal (Login / Register / 6-digit OTP) (v1.2) -->
@@ -939,7 +1097,16 @@
           />
         </div>
         <div>
-          <label for="login-password" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Mật khẩu</label>
+          <div class="flex items-center justify-between mb-1">
+            <label for="login-password" class="block text-xs sm:text-sm font-medium text-slate-700">Mật khẩu</label>
+            <button
+              id="btn-login-forgot"
+              type="button"
+              class="text-xs font-semibold text-blue-600 hover:text-blue-800"
+            >
+              Quên mật khẩu?
+            </button>
+          </div>
           <input
             id="login-password"
             type="password"
@@ -948,6 +1115,7 @@
             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
+        <div id="login-success" class="hidden rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs sm:text-sm text-emerald-800"></div>
         <div id="login-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs sm:text-sm text-rose-800 space-y-2">
           <p id="login-error-text"></p>
           <button
@@ -1072,6 +1240,86 @@
           </button>
         </div>
       </form>
+
+      <!-- Forgot Password Step 1: Enter Email (v1.3) -->
+      <form id="form-forgot-password" class="hidden space-y-4">
+        <p class="text-xs sm:text-sm text-slate-600">
+          Nhập địa chỉ email đã đăng ký tài khoản QuizPrep. Chúng tôi sẽ gửi mã OTP 6 chữ số để đặt lại mật khẩu mới.
+        </p>
+        <div>
+          <label for="forgot-email" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Email</label>
+          <input
+            id="forgot-email"
+            type="email"
+            required
+            placeholder="sinhvien@example.com"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div id="forgot-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs sm:text-sm text-rose-800"></div>
+        <button
+          id="btn-forgot-submit"
+          type="submit"
+          class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-semibold shadow-sm transition"
+        >
+          Gửi mã OTP đặt lại mật khẩu
+        </button>
+        <div class="text-center">
+          <button id="btn-forgot-back" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900">
+            ← Quay lại đăng nhập
+          </button>
+        </div>
+      </form>
+
+      <!-- Forgot Password Step 2: OTP + New Password (v1.3) -->
+      <form id="form-reset-password" class="hidden space-y-4">
+        <div class="rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs sm:text-sm text-blue-900">
+          <p id="reset-target-info" class="break-anywhere"></p>
+        </div>
+        <div>
+          <label for="reset-otp-input" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Mã OTP (6 chữ số)</label>
+          <input
+            id="reset-otp-input"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            required
+            placeholder="123456"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-center font-mono text-lg font-bold tracking-[0.35em] focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <p class="mt-1 text-xs text-slate-500 text-center">
+            Không thấy mã? Kiểm tra thêm mục Thư rác (Spam) nhé.
+          </p>
+        </div>
+        <div>
+          <label for="reset-new-password" class="block text-xs sm:text-sm font-medium text-slate-700 mb-1">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+          <input
+            id="reset-new-password"
+            type="password"
+            required
+            minlength="6"
+            placeholder="••••••"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div id="reset-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs sm:text-sm text-rose-800"></div>
+        <div id="reset-info" class="hidden rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs sm:text-sm text-emerald-800"></div>
+        <button
+          id="btn-reset-submit"
+          type="submit"
+          class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-sm font-semibold shadow-sm transition"
+        >
+          Đặt lại mật khẩu
+        </button>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <button id="btn-reset-back" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900">
+            ← Quay lại đăng nhập
+          </button>
+          <button id="btn-reset-resend" type="button" class="text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:text-slate-400">
+            Gửi lại mã OTP
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1104,6 +1352,12 @@
       </div>
     </div>
   </div>
+
+  <!-- Toast notification (v1.3) -->
+  <div
+    id="toast-banner"
+    class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold shadow-lg transition"
+  ></div>
 
   <script src="/app.js"></script>
 </body>

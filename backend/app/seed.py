@@ -12,7 +12,12 @@ SAMPLE_DOCX_PATH = (
 )
 
 
-def save_parsed_exams(db: Session, parsed_exams: list[ParsedExam]) -> list[Exam]:
+def save_parsed_exams(
+    db: Session,
+    parsed_exams: list[ParsedExam],
+    subject: str | None = None,
+    tags: str | None = None,
+) -> list[Exam]:
     """Persist parsed exams and their questions in the database."""
     created_exams: list[Exam] = []
     for parsed in parsed_exams:
@@ -21,6 +26,8 @@ def save_parsed_exams(db: Session, parsed_exams: list[ParsedExam]) -> list[Exam]
         exam = Exam(
             title=parsed.title[:255],
             description=parsed.description,
+            subject=subject,
+            tags=tags,
             total_questions=len(parsed.questions),
         )
         db.add(exam)

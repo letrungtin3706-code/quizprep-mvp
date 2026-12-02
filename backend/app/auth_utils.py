@@ -123,7 +123,12 @@ def verify_google_credential(credential: str) -> dict:
     return idinfo
 
 
-def send_otp_email(to_email: str, otp_code: str, full_name: str = "") -> None:
+def send_otp_email(
+    to_email: str,
+    otp_code: str,
+    full_name: str = "",
+    purpose: str = "register",
+) -> None:
     """Send 6-digit OTP via Gmail SMTP using multipart plain-text + HTML to minimize spam risk."""
     smtp_email = os.getenv("SMTP_EMAIL", "").strip()
     smtp_password = os.getenv("SMTP_PASSWORD", "").replace(" ", "").strip()
@@ -133,9 +138,21 @@ def send_otp_email(to_email: str, otp_code: str, full_name: str = "") -> None:
             "Thiếu SMTP_EMAIL/SMTP_PASSWORD — in mã OTP ra terminal để test local."
         )
         print(
-            f"\n[QuizPrep DEV OTP] Email: {to_email} | Mã OTP: {otp_code} (hết hạn sau {OTP_EXPIRE_MINUTES} phút)\n"
+            f"\n[QuizPrep DEV OTP ({purpose})] Email: {to_email} | Mã OTP: {otp_code} (hết hạn sau {OTP_EXPIRE_MINUTES} phút)\n"
         )
         return
+
+    is_reset = purpose == "reset"
+    subject = (
+        "Mã xác thực OTP đặt lại mật khẩu QuizPrep"
+        if is_reset
+        else "Mã xác thực OTP đăng ký QuizPrep"
+    )
+    action_desc = (
+        "đặt lại mật khẩu tài khoản QuizPrep của bạn"
+        if is_reset
+        else "kích hoạt tài khoản QuizPrep của bạn"
+    )
 
     greeting = f"Xin chào {full_name}," if full_name else "Xin chào,"
     safe_greeting = html.escape(greeting)
@@ -143,7 +160,7 @@ def send_otp_email(to_email: str, otp_code: str, full_name: str = "") -> None:
 
     plain_body = (
         f"{greeting}\n\n"
-        f"Mã xác thực OTP tài khoản QuizPrep của bạn là: {otp_code}\n"
+        f"Mã xác thực OTP để {action_desc} là: {otp_code}\n"
         f"Mã có hiệu lực trong vòng {OTP_EXPIRE_MINUTES} phút.\n\n"
         "Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email này.\n"
         "Trân trọng,\nQuizPrep"
@@ -165,7 +182,7 @@ def send_otp_email(to_email: str, otp_code: str, full_name: str = "") -> None:
           <tr>
             <td style="font-size:14px;line-height:1.6;color:#334155;padding-bottom:16px;">
               {safe_greeting}<br/>
-              Đây là mã xác thực OTP 6 chữ số để kích hoạt tài khoản QuizPrep của bạn:
+              Đây là mã xác thực OTP 6 chữ số để {action_desc}:
             </td>
           </tr>
           <tr>
@@ -189,7 +206,7 @@ def send_otp_email(to_email: str, otp_code: str, full_name: str = "") -> None:
 """
 
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = "Mã xác thực OTP đăng ký QuizPrep"
+    msg["Subject"] = subject
     msg["From"] = f"QuizPrep <{smtp_email}>"
     msg["To"] = to_email
     msg["Reply-To"] = smtp_email
