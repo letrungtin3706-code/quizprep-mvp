@@ -12,23 +12,41 @@ from docx.text.paragraph import Paragraph
 import pymupdf as fitz
 
 SECTION_HEADER_RE = re.compile(r"^(?:PHẦN|Phần)\s+\d+\s*[:\.\-]?\s*.*$", re.IGNORECASE)
-QUESTION_START_RE = re.compile(r"^C[âa]u\s+(\d+)\s*[:\.]\s*(.*)$", re.IGNORECASE)
-NUMERIC_QUESTION_START_RE = re.compile(r"^(\d+)\s*[\.\)]\s+(.+)$")
-OPTION_LINE_RE = re.compile(r"^(\*?)([A-F])(\*?)[\.\)]\s*(.+)$")
-OPTION_SPLIT_RE = re.compile(r"(?:\t+|\s{2,})(?=(?:\*{1,3}|\\?\*)?[A-F]\*?[\.\)]\s*)")
-INLINE_ANSWER_RE = re.compile(r"^Đáp\s+án(?:\s+đúng)?\s*[:\-]\s*(.+)$", re.IGNORECASE)
-ANSWER_HEADER_RE = re.compile(
-    r"^(?:BẢNG\s+ĐÁP\s+ÁN|TỔNG\s+HỢP\s+ĐÁP\s+ÁN(?:\s+NHANH)?|ĐÁP\s+ÁN(?:\s+THAM\s+KHẢO|\s+CHI\s+TIẾT)?)\b",
+QUESTION_START_RE = re.compile(
+    r"^(?:C[âa]u(?:\s+hỏi)?|Question|Bài)\s+(\d+)\s*[:\.\)\-]\s*(.*)$",
     re.IGNORECASE,
+)
+NUMERIC_QUESTION_START_RE = re.compile(r"^(\d+)\s*[\.\)]\s+(.+)$")
+OPTION_LINE_RE = re.compile(r"^(\*?)([A-Fa-f])(\*?)[\.\)]\s*(.+)$")
+OPTION_SPLIT_RE = re.compile(
+    r"(?:\t+|\s{2,})(?=(?:[-•+–—\*]\s+)?(?:\*{1,3}|\\?\*)?[A-Fa-f]\*?[\.\)]\s*)"
+)
+OPTION_BULLET_PREFIX_RE = re.compile(r"^(?:[-•+–—]\s+)+")
+OPTION_STAR_BULLET_RE = re.compile(r"^\*\s+")
+INLINE_ANSWER_RE = re.compile(
+    r"^(?:[👉✅✔➤➔\-\*]|=>|->)?\s*(?:Đáp\s+án(?:\s+đúng)?|Answer|Key|Chọn)\s*[:\-]\s*(.+)$",
+    re.IGNORECASE,
+)
+INLINE_EXPLANATION_RE = re.compile(
+    r"^(?:[💡📌📝\-\*])?\s*(?:Giải\s+thích|Explanation)\s*[:\-]\s*(.+)$",
+    re.IGNORECASE,
+)
+ANSWER_HEADER_RE = re.compile(
+    r"^(?:BẢNG\s+ĐÁP\s+ÁN|TỔNG\s+HỢP\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN|ANSWER\s+KEY)(?:\s+|$|:)",
+    re.IGNORECASE,
+)
+GLUED_ANSWER_TABLE_START_RE = re.compile(r"^(?:Câu\s*Đáp\s*án){2,}", re.IGNORECASE)
+GLUED_ANSWER_PAIR_RE = re.compile(
+    r"(\d{1,3})\s*[\.\:\-\)]?\s*([A-Da-d])(?=(?:\d|\s|[|,;/]|$))"
 )
 EXPLANATION_HEADER_RE = re.compile(
     r"^(?:Lưu\s+ý\s+đối\s+chiếu|Lưu\s+ý|Giải\s+thích)\b", re.IGNORECASE
 )
 EXPLANATION_ITEM_RE = re.compile(
-    r"^[•\-\*]?\s*Câu\s+(\d+)\s*[:\.\-]\s*(.+)$", re.IGNORECASE
+    r"^[•\-\*]?\s*C[âa]u\s+(\d+)\s*[:\.\-]\s*(.+)$", re.IGNORECASE
 )
 ANSWER_PAIR_TEXT_RE = re.compile(
-    r"(?:Câu\s*)?(\d+)\s*[:\.\-]\s*([A-Fa-f\*,\s&/]+?)(?=(?:\s+(?:Câu\s*)?\d+\s*[:\.\-])|$)",
+    r"(?:C[âa]u\s*)?(\d+)\s*[:\.\-\)]\s*([A-Fa-f\*,\s&/]+?)(?=(?:\s+(?:C[âa]u\s*)?\d+\s*[:\.\-\)])|$)",
     re.IGNORECASE,
 )
 MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
@@ -88,6 +106,7 @@ class _DraftQuestion:
     options: dict[str, str] = field(default_factory=dict)
     option_styles: dict[str, _OptionStyleFlags] = field(default_factory=dict)
     star_answers: list[str] = field(default_factory=list)
+    bullet_star_answers: list[str] = field(default_factory=list)
     inline_answers: list[str] = field(default_factory=list)
     last_option_key: Optional[str] = None
 
@@ -319,42 +338,69 @@ def _extract_text_blocks(text: str) -> list[tuple[str, object]]:
     return [("line", _LineBlock(text=line)) for line in normalized.split("\n")]
 
 
+def _parse_answer_cell_value(raw_cell: str) -> list[str]:
+    """Extract normalized answer letter(s) from a table cell, ignoring Markdown & parenthetical notes."""
+    cleaned = _strip_md_inline(raw_cell).replace("*", " ").strip()
+    if not cleaned:
+        return []
+    without_parens = re.sub(r"\([^)]*\)", "", cleaned).strip()
+    normalized = normalize_answer_tokens(without_parens)
+    if normalized:
+        return normalized
+    # Fallback: cell starts with a single answer letter followed by note/whitespace (e.g. "b (note...)")
+    lead_match = re.match(r"^([A-Da-d])(?:\s|\(|$)", cleaned)
+    if lead_match:
+        return [lead_match.group(1).upper()]
+    return []
+
+
 def _parse_answer_table_rows(rows: list[list[str]], answers_map: dict[int, list[str]]) -> None:
     """Parse (question_num, answer) pairs from table rows."""
     for row in rows:
         idx = 0
         while idx + 1 < len(row):
-            q_cell = row[idx].strip()
+            q_cell = _strip_md_inline(row[idx]).replace("*", "").strip()
             a_cell = row[idx + 1].strip()
             q_match = re.match(r"^(?:Câu\s*)?(\d+)\.?$", q_cell, re.IGNORECASE)
             if q_match:
                 q_num = int(q_match.group(1))
-                normalized = normalize_answer_tokens(a_cell)
+                normalized = _parse_answer_cell_value(a_cell)
                 if normalized:
                     answers_map[q_num] = normalized
             idx += 2
 
 
 def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> None:
-    """Parse answers from a plain-text line (1.D | 2.B, 1 | B | 2 | A, 1-D, 1:D, etc.)."""
+    """Parse answers from plain-text, Markdown tables, or glued copy-pasted answer tables."""
     cleaned_line = _strip_md_inline(line)
     cleaned_line = re.sub(r"^[•\-\s]+", "", cleaned_line).strip()
     if not cleaned_line:
         return
 
     if "|" in cleaned_line:
-        cells = [c.strip() for c in cleaned_line.split("|") if c.strip()]
+        trimmed = cleaned_line.strip("|").strip()
+        cells = [c.strip() for c in trimmed.split("|")]
+        non_empty = [c for c in cells if c]
+        if not non_empty:
+            return
+        # Skip Markdown table separator lines (e.g. "| --- | :---: | --- |")
+        if all(re.match(r"^[:\-]+$", c) for c in non_empty):
+            return
+        # Skip header-only rows (e.g. "| Câu | Đáp án | Câu | Đáp án |")
+        if all(re.match(r"^(?:Câu|Đáp\s*án|STT)$", c, re.IGNORECASE) for c in non_empty):
+            return
+
         # First try self-contained cells like "1.D | 2.B | 3.A"
         matched_any = False
-        for cell in cells:
+        for cell in non_empty:
             for q_str, ans_str in ANSWER_PAIR_TEXT_RE.findall(cell):
                 normalized = normalize_answer_tokens(ans_str)
                 if normalized:
                     answers_map[int(q_str)] = normalized
                     matched_any = True
         if not matched_any:
-            # Fallback to alternating columns "1 | B | 2 | A"
-            _parse_answer_table_rows([[c.strip() for c in cleaned_line.split("|")]], answers_map)
+            # Alternating columns: "| **1** | **c** | **6** | **d** | ..."
+            _parse_answer_table_rows([cells], answers_map)
         return
 
     if "\t" in cleaned_line:
@@ -363,10 +409,28 @@ def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> Non
             _parse_answer_table_rows([cells], answers_map)
             return
 
+    matched_standard = False
     for q_str, ans_str in ANSWER_PAIR_TEXT_RE.findall(cleaned_line):
         normalized = normalize_answer_tokens(ans_str)
         if normalized:
             answers_map[int(q_str)] = normalized
+            matched_standard = True
+
+    if not matched_standard:
+        # Fallback for glued table text (e.g. "CâuĐáp án...1c6d11b...10b (note)15a")
+        glued = re.sub(r"\([^)]*\)", " ", cleaned_line)
+        glued = re.sub(r"(?:Câu|Đáp\s*án)", " ", glued, flags=re.IGNORECASE)
+        glued_matches = list(GLUED_ANSWER_PAIR_RE.finditer(glued))
+        if glued_matches:
+            # Guard against AI trailing prose (e.g. "Nếu bạn muốn... Chương 3...")
+            leftover = GLUED_ANSWER_PAIR_RE.sub("", glued)
+            leftover_alnum = re.sub(r"[^0-9A-Za-zÀ-ỹ]+", "", leftover)
+            matched_len = sum(len(m.group(0)) for m in glued_matches)
+            if not leftover_alnum or (
+                len(glued_matches) >= 2 and len(leftover_alnum) <= matched_len * 0.4
+            ):
+                for m in glued_matches:
+                    answers_map[int(m.group(1))] = [m.group(2).upper()]
 
 
 def _collect_span_flags(
@@ -398,18 +462,31 @@ def _collect_span_flags(
     return flags
 
 
-def _clean_option_segment_md(seg_clean: str) -> str:
-    """Strip Markdown bold/escaped-star wrappers around an option segment."""
-    s = seg_clean.replace("\\*", "*")
-    s = re.sub(r"^\*{2,3}(\*?[A-F]\*?[\.\)])\*{2,3}", r"*\1" if s.startswith("***") else r"\1", s)
+def _clean_option_segment_md(seg_clean: str) -> tuple[str, bool]:
+    """Strip leading bullet prefixes & Markdown bold/escaped-star wrappers around an option segment.
+
+    Returns (cleaned_segment, has_bullet_star) where has_bullet_star is True when the
+    segment started with '* ' (Markdown asterisk bullet, commonly emitted by ChatGPT/Gemini).
+    """
+    s = OPTION_BULLET_PREFIX_RE.sub("", seg_clean.strip())
+    has_bullet_star = False
+    if OPTION_STAR_BULLET_RE.match(s):
+        has_bullet_star = True
+        s = OPTION_STAR_BULLET_RE.sub("", s, count=1)
+    s = s.replace("\\*", "*")
+    s = re.sub(
+        r"^\*{2,3}(\*?[A-Fa-f]\*?[\.\)])\*{2,3}",
+        r"*\1" if s.startswith("***") else r"\1",
+        s,
+    )
     s = re.sub(r"\*{2}(.+?)\*{2}", r"\1", s)
-    return s.strip()
+    return s.strip(), has_bullet_star
 
 
 def _parse_option_segments(
     line_block: _LineBlock,
-) -> list[tuple[str, str, bool, _OptionStyleFlags]]:
-    """Split a line into (key, clean_text, has_star, style_flags) option tuples."""
+) -> list[tuple[str, str, bool, bool, _OptionStyleFlags]]:
+    """Split a line into (key, clean_text, has_star, has_bullet_star, style_flags) option tuples."""
     raw = line_block.text
     stripped = raw.strip()
     if not stripped:
@@ -425,10 +502,10 @@ def _parse_option_segments(
         pos = m.end()
     boundaries.append((pos, len(stripped)))
 
-    parsed: list[tuple[str, str, bool, _OptionStyleFlags]] = []
+    parsed: list[tuple[str, str, bool, bool, _OptionStyleFlags]] = []
     for rel_start, rel_end in boundaries:
         seg_raw = stripped[rel_start:rel_end]
-        seg_clean = _clean_option_segment_md(seg_raw.strip())
+        seg_clean, has_bullet_star = _clean_option_segment_md(seg_raw.strip())
         match = OPTION_LINE_RE.match(seg_clean)
         if not match:
             continue
@@ -447,7 +524,7 @@ def _parse_option_segments(
             seg_end=seg_abs_end,
             content_start=content_abs_start,
         )
-        parsed.append((opt_key, opt_text, has_star, style_flags))
+        parsed.append((opt_key, opt_text, has_star, has_bullet_star, style_flags))
 
     return parsed
 
@@ -487,6 +564,10 @@ def _resolve_draft_answers(draft: _DraftQuestion, section: _SectionBuffer) -> Op
     """Resolve correct answers following priority: explicit markers -> run styles -> answer table."""
     if draft.star_answers:
         return sorted(set(draft.star_answers))
+    # Only treat '* a.' (space after asterisk) as answer marker if differentiating (not all N bullets)
+    unique_bullet_stars = sorted(set(draft.bullet_star_answers))
+    if 1 <= len(unique_bullet_stars) <= len(draft.options) - 1:
+        return unique_bullet_stars
     if draft.inline_answers:
         return sorted(set(draft.inline_answers))
 
@@ -620,24 +701,41 @@ def _parse_blocks(
             sections.append(current)
             continue
 
+        # Inline answer & inline explanation directly under a question BEFORE section-level zones
+        if current is not None and current.zone == "questions" and current.drafts:
+            inline_match = INLINE_ANSWER_RE.match(cleaned_structural)
+            if inline_match:
+                raw_inline = inline_match.group(1).strip()
+                inline_tokens = normalize_answer_tokens(raw_inline)
+                if not inline_tokens:
+                    lead_opt = re.match(r"^([A-Fa-f])(?:\s*[\.\)\:\-\(]|\s|$)", raw_inline)
+                    if lead_opt:
+                        inline_tokens = [lead_opt.group(1).upper()]
+                if inline_tokens:
+                    current.drafts[-1].inline_answers.extend(inline_tokens)
+                    continue
+
+            inline_exp_match = INLINE_EXPLANATION_RE.match(cleaned_structural)
+            if inline_exp_match and current.drafts[-1].options:
+                exp_text = inline_exp_match.group(1).strip()
+                if exp_text:
+                    current.explanations_map.setdefault(current.drafts[-1].q_num, []).append(exp_text)
+                continue
+
         if EXPLANATION_HEADER_RE.match(cleaned_structural):
             if current is not None:
                 current.zone = "explanations"
                 current.current_exp_qnum = None
             continue
 
-        # Check inline answer under a question BEFORE switching to section-level answer zone
-        if current is not None and current.zone == "questions" and current.drafts:
-            inline_match = INLINE_ANSWER_RE.match(cleaned_structural)
-            if inline_match:
-                inline_tokens = normalize_answer_tokens(inline_match.group(1))
-                if inline_tokens:
-                    current.drafts[-1].inline_answers.extend(inline_tokens)
-                    continue
-
         if ANSWER_HEADER_RE.match(cleaned_structural):
             if current is not None:
                 current.zone = "answers"
+            continue
+
+        if current is not None and current.drafts and GLUED_ANSWER_TABLE_START_RE.match(cleaned_structural):
+            current.zone = "answers"
+            _parse_answer_text_line(raw_line, current.answers_map)
             continue
 
         # Handle explanation lines
@@ -676,10 +774,14 @@ def _parse_blocks(
             current.drafts.append(draft)
             continue
 
-        # Non-question Markdown headings (# ĐỀ THI..., ## BỘ ĐỀ...)
+        # Non-question Markdown headings (# ĐỀ THI..., ### ĐỀ ÔN TẬP...)
         if heading_match:
-            if heading_match.group(1) == "#" and detected_h1_title is None:
-                detected_h1_title = cleaned_structural
+            if current is None:
+                if heading_match.group(1) == "#":
+                    if detected_h1_title is None:
+                        detected_h1_title = cleaned_structural
+                elif detected_h1_title is None and len(heading_match.group(1)) <= 3:
+                    detected_h1_title = cleaned_structural
             # Never append group headings onto a preceding question's last option
             continue
 
@@ -696,12 +798,14 @@ def _parse_blocks(
             active_draft = current.drafts[-1]
             option_pairs = _parse_option_segments(line_block)
             if option_pairs:
-                for opt_key, opt_text, has_star, style_flags in option_pairs:
+                for opt_key, opt_text, has_star, has_bullet_star, style_flags in option_pairs:
                     active_draft.options[opt_key] = opt_text
                     active_draft.option_styles[opt_key] = style_flags
                     active_draft.last_option_key = opt_key
                     if has_star and opt_key not in active_draft.star_answers:
                         active_draft.star_answers.append(opt_key)
+                    if has_bullet_star and opt_key not in active_draft.bullet_star_answers:
+                        active_draft.bullet_star_answers.append(opt_key)
             elif active_draft.options and active_draft.last_option_key:
                 # Continuation line of an option
                 last_key = active_draft.last_option_key
