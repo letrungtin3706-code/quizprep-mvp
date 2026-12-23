@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.auth_utils import get_current_user, get_optional_current_user
 from app.database import get_db
 from app.models import Attempt, Exam, Question, User
-from app.parser import ParsedExam, parse_docx_bytes, parse_text
+from app.parser import ParsedExam, parse_docx_bytes, parse_pdf_bytes, parse_text
 from app.schemas import (
     AttemptResultResponse,
     CheckAnswerRequest,
@@ -31,7 +31,7 @@ from app.seed import SAMPLE_DOCX_PATH, save_parsed_exams
 router = APIRouter(prefix="/api", tags=["QuizPrep API"])
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB (AC-01.2)
-ALLOWED_EXTENSIONS = {".docx", ".txt"}
+ALLOWED_EXTENSIONS = {".docx", ".txt", ".pdf"}
 
 
 def _decode_text_bytes(raw: bytes) -> str:
@@ -159,7 +159,7 @@ async def upload_exam(
     if not has_file and not has_text:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Vui lòng tải lên file (.docx, .txt) hoặc dán nội dung đề cương.",
+            detail="Vui lòng tải lên file (.pdf, .docx, .txt) hoặc dán nội dung đề cương.",
         )
 
     parsed_sections: list[ParsedExam] = []
@@ -169,7 +169,7 @@ async def upload_exam(
         if ext not in ALLOWED_EXTENSIONS:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Định dạng file không hợp lệ. Hệ thống chỉ hỗ trợ file .docx hoặc .txt.",
+                detail="Định dạng file không hợp lệ. Hệ thống chỉ hỗ trợ file .pdf, .docx hoặc .txt.",
             )
 
         content_bytes = await file.read()
@@ -184,18 +184,39 @@ async def upload_exam(
                 detail="File tải lên rỗng. Vui lòng kiểm tra lại nội dung đề cương.",
             )
 
-        fallback_title = title.strip() if title and title.strip() else Path(file.filename).stem
+        custom_title = title.strip() if title and title.strip() else None
+        fallback_title = custom_title or Path(file.filename).stem
         if ext == ".docx":
             try:
-                parsed_sections = parse_docx_bytes(content_bytes, default_title=fallback_title)
+                parsed_sections = parse_docx_bytes(
+                    content_bytes,
+                    default_title=fallback_title,
+                    custom_title=custom_title,
+                )
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Không thể đọc file .docx: {exc}",
                 ) from exc
+        elif ext == ".pdf":
+            try:
+                parsed_sections = parse_pdf_bytes(
+                    content_bytes,
+                    default_title=fallback_title,
+                    custom_title=custom_title,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Không thể đọc file .pdf: {exc}",
+                ) from exc
         else:
             decoded = _decode_text_bytes(content_bytes)
-            parsed_sections = parse_text(decoded, default_title=fallback_title)
+            parsed_sections = parse_text(
+                decoded,
+                default_title=fallback_title,
+                custom_title=custom_title,
+            )
     else:
         assert raw_text is not None
         if len(raw_text.encode("utf-8")) > MAX_UPLOAD_BYTES:
@@ -203,8 +224,13 @@ async def upload_exam(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="Nội dung văn bản vượt quá giới hạn tối đa 2MB.",
             )
-        fallback_title = title.strip() if title and title.strip() else "Đề thi dán trực tiếp"
-        parsed_sections = parse_text(raw_text, default_title=fallback_title)
+        custom_title = title.strip() if title and title.strip() else None
+        fallback_title = custom_title or "Đề thi dán trực tiếp"
+        parsed_sections = parse_text(
+            raw_text,
+            default_title=fallback_title,
+            custom_title=custom_title,
+        )
 
     valid_sections = [sec for sec in parsed_sections if len(sec.questions) > 0]
     if not valid_sections:

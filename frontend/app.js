@@ -355,8 +355,15 @@
 
   async function loadExams() {
     $("exams-loading").classList.remove("hidden");
+    $("exams-slow-hint").classList.add("hidden");
     $("exams-error").classList.add("hidden");
     clearChildren($("exams-grid"));
+
+    const slowTimer = setTimeout(() => {
+      if (!$("exams-loading").classList.contains("hidden")) {
+        $("exams-slow-hint").classList.remove("hidden");
+      }
+    }, 2500);
 
     try {
       const exams = await apiFetch("/api/exams");
@@ -367,6 +374,8 @@
       $("exams-error-text").textContent = `Không thể tải danh sách bộ đề: ${err.message}`;
       $("exams-error").classList.remove("hidden");
     } finally {
+      clearTimeout(slowTimer);
+      $("exams-slow-hint").classList.add("hidden");
       $("exams-loading").classList.add("hidden");
     }
   }
@@ -531,12 +540,12 @@
     if (state.uploadMode === "file") {
       const file = state.selectedFile;
       if (!file) {
-        showUploadError("Vui lòng chọn một file .docx hoặc .txt để tải lên.");
+        showUploadError("Vui lòng chọn một file .pdf, .docx hoặc .txt để tải lên.");
         return;
       }
       const lowerName = file.name.toLowerCase();
-      if (!lowerName.endsWith(".docx") && !lowerName.endsWith(".txt")) {
-        showUploadError("Định dạng file không hợp lệ. Chỉ hỗ trợ file .docx hoặc .txt.");
+      if (!lowerName.endsWith(".docx") && !lowerName.endsWith(".txt") && !lowerName.endsWith(".pdf")) {
+        showUploadError("Định dạng file không hợp lệ. Chỉ hỗ trợ file .pdf, .docx hoặc .txt.");
         return;
       }
       if (file.size > MAX_UPLOAD_BYTES) {
@@ -1402,7 +1411,7 @@
           "rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-1"
         );
         expBox.appendChild(
-          el("p", "text-xs font-bold text-amber-900 uppercase tracking-wide", "Lưu ý đối chiếu & hiệu đính đáp án")
+          el("p", "text-xs font-semibold text-amber-900", "Lưu ý đối chiếu & hiệu đính đáp án")
         );
         expBox.appendChild(
           el("p", "text-xs sm:text-sm text-amber-900 leading-relaxed whitespace-pre-wrap break-anywhere", item.explanation)
@@ -1920,12 +1929,12 @@
 
     clearChildren(container);
     const parentWidth = (container.parentElement && container.parentElement.clientWidth) || 0;
-    const viewportCap = Math.max(220, window.innerWidth - 96);
+    const viewportCap = Math.max(200, window.innerWidth - 112);
     const targetWidth = parentWidth > 0 ? Math.min(parentWidth, viewportCap) : viewportCap;
-    const btnWidth = Math.min(340, Math.max(220, Math.floor(targetWidth)));
+    const btnWidth = Math.min(340, Math.max(200, Math.floor(targetWidth)));
     gsi.renderButton(container, {
       theme: "outline",
-      size: "large",
+      size: window.innerWidth < 400 ? "medium" : "large",
       width: btnWidth,
       text: "signin_with",
       locale: "vi",
@@ -2816,6 +2825,16 @@
     $("btn-fc-home").addEventListener("click", goHome);
 
     document.addEventListener("keydown", (e) => {
+      if (e.code === "Escape") {
+        if (!$("confirm-modal").classList.contains("hidden")) {
+          closeConfirmModal();
+          return;
+        }
+        if (!$("auth-modal").classList.contains("hidden")) {
+          closeAuthModal();
+          return;
+        }
+      }
       if (state.currentView !== "view-flashcard") return;
       if (e.code === "Space" && !$("flashcard-stage").classList.contains("hidden")) {
         const tag = (e.target && e.target.tagName) || "";

@@ -3,6 +3,12 @@ html {
   scroll-behavior: smooth;
 }
 
+/* Global accessible keyboard focus indicator */
+:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
 /* Ensure long code strings or URLs never break 360px mobile layout (NFR-01) */
 .break-anywhere {
   overflow-wrap: anywhere;
@@ -20,6 +26,26 @@ html {
 #exam-nav-mobile::-webkit-scrollbar-thumb {
   background-color: #cbd5e1;
   border-radius: 9999px;
+}
+
+/* Loading skeleton pulse honoring reduced-motion */
+@keyframes quizprepSkeletonPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.quizprep-skeleton {
+  background-color: #f1f5f9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .quizprep-skeleton {
+    animation: quizprepSkeletonPulse 1.6s ease-in-out infinite;
+  }
 }
 
 /* 3D Flashcard flip (variable-height safe via CSS Grid overlap) */
@@ -54,4 +80,16 @@ html {
 
 .flashcard-inner.is-flipped .flashcard-back {
   pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .flashcard-inner {
+    transition: none;
+  }
+  .quizprep-skeleton {
+    animation: none;
+  }
 }

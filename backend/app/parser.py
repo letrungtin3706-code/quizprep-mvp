@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass, field
 from io import BytesIO
 import re
@@ -8,13 +9,18 @@ from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+import pymupdf as fitz
 
 SECTION_HEADER_RE = re.compile(r"^(?:PHẦN|Phần)\s+\d+\s*[:\.\-]?\s*.*$", re.IGNORECASE)
-QUESTION_START_RE = re.compile(r"^Câu\s+(\d+)\s*[:\.]\s*(.*)$", re.IGNORECASE)
+QUESTION_START_RE = re.compile(r"^C[âa]u\s+(\d+)\s*[:\.]\s*(.*)$", re.IGNORECASE)
+NUMERIC_QUESTION_START_RE = re.compile(r"^(\d+)\s*[\.\)]\s+(.+)$")
 OPTION_LINE_RE = re.compile(r"^(\*?)([A-F])(\*?)[\.\)]\s*(.+)$")
-OPTION_SPLIT_RE = re.compile(r"(?:\t+|\s{2,})(?=\*?[A-F]\*?[\.\)]\s*)")
+OPTION_SPLIT_RE = re.compile(r"(?:\t+|\s{2,})(?=(?:\*{1,3}|\\?\*)?[A-F]\*?[\.\)]\s*)")
 INLINE_ANSWER_RE = re.compile(r"^Đáp\s+án(?:\s+đúng)?\s*[:\-]\s*(.+)$", re.IGNORECASE)
-ANSWER_HEADER_RE = re.compile(r"^(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN)\b", re.IGNORECASE)
+ANSWER_HEADER_RE = re.compile(
+    r"^(?:BẢNG\s+ĐÁP\s+ÁN|TỔNG\s+HỢP\s+ĐÁP\s+ÁN(?:\s+NHANH)?|ĐÁP\s+ÁN(?:\s+THAM\s+KHẢO|\s+CHI\s+TIẾT)?)\b",
+    re.IGNORECASE,
+)
 EXPLANATION_HEADER_RE = re.compile(
     r"^(?:Lưu\s+ý\s+đối\s+chiếu|Lưu\s+ý|Giải\s+thích)\b", re.IGNORECASE
 )
@@ -22,9 +28,12 @@ EXPLANATION_ITEM_RE = re.compile(
     r"^[•\-\*]?\s*Câu\s+(\d+)\s*[:\.\-]\s*(.+)$", re.IGNORECASE
 )
 ANSWER_PAIR_TEXT_RE = re.compile(
-    r"(?:Câu\s*)?(\d+)\s*[:\.\-\|]\s*([A-Fa-f\*,\s&/]+?)(?=(?:\s+(?:Câu\s*)?\d+\s*[:\.\-\|])|$)",
+    r"(?:Câu\s*)?(\d+)\s*[:\.\-]\s*([A-Fa-f\*,\s&/]+?)(?=(?:\s+(?:Câu\s*)?\d+\s*[:\.\-])|$)",
     re.IGNORECASE,
 )
+MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+MD_SEPARATOR_RE = re.compile(r"^[-_*]{3,}$")
+RULE_NOTE_RE = re.compile(r"^\*{0,2}Quy\s+ước\s*:", re.IGNORECASE)
 
 
 @dataclass
@@ -92,6 +101,14 @@ class _SectionBuffer:
     explanations_map: dict[int, list[str]] = field(default_factory=dict)
     zone: str = "description"  # description | questions | answers | explanations
     current_exp_qnum: Optional[int] = None
+
+
+def _strip_md_inline(text: str) -> str:
+    """Clean Markdown bold/heading markers from structural lines while preserving single '*' markers."""
+    cleaned = text.replace("\\*", "*")
+    cleaned = re.sub(r"\*{2}(.+?)\*{2}", r"\1", cleaned)
+    cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
+    return cleaned.strip()
 
 
 def normalize_answer_tokens(raw_answer: str) -> list[str]:
@@ -182,6 +199,120 @@ def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
     return blocks
 
 
+def _int_to_rgb(color_int: int) -> tuple[int, int, int]:
+    return ((color_int >> 16) & 0xFF, (color_int >> 8) & 0xFF, color_int & 0xFF)
+
+
+def _is_non_white_fill(fill: object) -> bool:
+    if not fill or not isinstance(fill, (tuple, list)) or len(fill) < 3:
+        return False
+    r, g, b = fill[0], fill[1], fill[2]
+    # Ignore pure white / near-white page backgrounds and pure black strokes
+    if r >= 0.96 and g >= 0.96 and b >= 0.96:
+        return False
+    if r <= 0.05 and g <= 0.05 and b <= 0.05:
+        return False
+    return True
+
+
+def _rect_overlaps_highlight(span_bbox: tuple[float, float, float, float], rects: list[fitz.Rect]) -> bool:
+    if not rects:
+        return False
+    s_rect = fitz.Rect(span_bbox)
+    s_height = max(1.0, s_rect.height)
+    for h_rect in rects:
+        inter = s_rect & h_rect
+        if not inter.is_empty and inter.width >= 4.0 and inter.height >= 0.3 * s_height:
+            return True
+    return False
+
+
+def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
+    """Extract styled _LineBlock items from PDF using PyMuPDF color, bold flags, and highlights."""
+    doc = fitz.open(stream=data, filetype="pdf")
+    try:
+        page_entries: list[tuple[dict, list[fitz.Rect]]] = []
+        color_counts: Counter[tuple[int, int, int]] = Counter()
+
+        for page in doc:
+            highlight_rects: list[fitz.Rect] = []
+            for annot in page.annots() or []:
+                if annot.type[0] in (8, 9, 10):  # Highlight, Underline, Squiggly
+                    highlight_rects.append(annot.rect)
+
+            for drawing in page.get_drawings() or []:
+                fill = drawing.get("fill")
+                rect = drawing.get("rect")
+                if rect and _is_non_white_fill(fill):
+                    if 4.0 <= rect.height <= 50.0 and rect.width >= 8.0:
+                        highlight_rects.append(rect)
+
+            page_dict = page.get_text("dict")
+            page_entries.append((page_dict, highlight_rects))
+
+            for block in page_dict.get("blocks", []):
+                if block.get("type") != 0:
+                    continue
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        txt = span.get("text", "")
+                        non_ws = sum(1 for ch in txt if not ch.isspace())
+                        if non_ws > 0:
+                            rgb = _int_to_rgb(int(span.get("color", 0)))
+                            color_counts[rgb] += non_ws
+
+        base_rgb = color_counts.most_common(1)[0][0] if color_counts else (0, 0, 0)
+        blocks: list[tuple[str, object]] = []
+
+        for page_dict, highlight_rects in page_entries:
+            for block in page_dict.get("blocks", []):
+                if block.get("type") != 0:
+                    continue
+                for line in block.get("lines", []):
+                    cur_parts: list[str] = []
+                    cur_spans: list[_StyledSpan] = []
+                    cur_len = 0
+
+                    for span in line.get("spans", []):
+                        s_text = span.get("text", "")
+                        if not s_text:
+                            continue
+                        rgb = _int_to_rgb(int(span.get("color", 0)))
+                        color_dist = (
+                            abs(rgb[0] - base_rgb[0])
+                            + abs(rgb[1] - base_rgb[1])
+                            + abs(rgb[2] - base_rgb[2])
+                        )
+                        is_diff_color = color_dist >= 60
+                        is_hl = _rect_overlaps_highlight(span.get("bbox", (0, 0, 0, 0)), highlight_rects)
+                        flags = int(span.get("flags", 0))
+                        font_name = str(span.get("font", "")).lower()
+                        is_bold = bool(flags & 16) or ("bold" in font_name)
+
+                        start = cur_len
+                        end = start + len(s_text)
+                        cur_parts.append(s_text)
+                        if is_diff_color or is_hl or is_bold:
+                            cur_spans.append(
+                                _StyledSpan(
+                                    start=start,
+                                    end=end,
+                                    underline=False,
+                                    color_or_hl=(is_diff_color or is_hl),
+                                    bold=is_bold,
+                                )
+                            )
+                        cur_len = end
+
+                    full_line = "".join(cur_parts)
+                    if full_line.strip():
+                        blocks.append(("line", _LineBlock(text=full_line, spans=cur_spans)))
+
+        return blocks
+    finally:
+        doc.close()
+
+
 def _extract_text_blocks(text: str) -> list[tuple[str, object]]:
     """Convert raw plain text into unstyled _LineBlock blocks."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -205,23 +336,34 @@ def _parse_answer_table_rows(rows: list[list[str]], answers_map: dict[int, list[
 
 
 def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> None:
-    """Parse answers from a plain-text line (pipe-delimited, tab-delimited, or key-value pairs)."""
-    stripped = line.strip()
-    if not stripped:
+    """Parse answers from a plain-text line (1.D | 2.B, 1 | B | 2 | A, 1-D, 1:D, etc.)."""
+    cleaned_line = _strip_md_inline(line)
+    cleaned_line = re.sub(r"^[•\-\s]+", "", cleaned_line).strip()
+    if not cleaned_line:
         return
 
-    if "|" in stripped:
-        cells = [c.strip() for c in stripped.split("|")]
-        _parse_answer_table_rows([cells], answers_map)
+    if "|" in cleaned_line:
+        cells = [c.strip() for c in cleaned_line.split("|") if c.strip()]
+        # First try self-contained cells like "1.D | 2.B | 3.A"
+        matched_any = False
+        for cell in cells:
+            for q_str, ans_str in ANSWER_PAIR_TEXT_RE.findall(cell):
+                normalized = normalize_answer_tokens(ans_str)
+                if normalized:
+                    answers_map[int(q_str)] = normalized
+                    matched_any = True
+        if not matched_any:
+            # Fallback to alternating columns "1 | B | 2 | A"
+            _parse_answer_table_rows([[c.strip() for c in cleaned_line.split("|")]], answers_map)
         return
 
-    if "\t" in stripped:
-        cells = [c.strip() for c in stripped.split("\t") if c.strip()]
+    if "\t" in cleaned_line:
+        cells = [c.strip() for c in cleaned_line.split("\t") if c.strip()]
         if len(cells) >= 2 and re.match(r"^(?:Câu\s*)?\d+\.?$", cells[0], re.IGNORECASE):
             _parse_answer_table_rows([cells], answers_map)
             return
 
-    for q_str, ans_str in ANSWER_PAIR_TEXT_RE.findall(stripped):
+    for q_str, ans_str in ANSWER_PAIR_TEXT_RE.findall(cleaned_line):
         normalized = normalize_answer_tokens(ans_str)
         if normalized:
             answers_map[int(q_str)] = normalized
@@ -256,6 +398,14 @@ def _collect_span_flags(
     return flags
 
 
+def _clean_option_segment_md(seg_clean: str) -> str:
+    """Strip Markdown bold/escaped-star wrappers around an option segment."""
+    s = seg_clean.replace("\\*", "*")
+    s = re.sub(r"^\*{2,3}(\*?[A-F]\*?[\.\)])\*{2,3}", r"*\1" if s.startswith("***") else r"\1", s)
+    s = re.sub(r"\*{2}(.+?)\*{2}", r"\1", s)
+    return s.strip()
+
+
 def _parse_option_segments(
     line_block: _LineBlock,
 ) -> list[tuple[str, str, bool, _OptionStyleFlags]]:
@@ -278,7 +428,7 @@ def _parse_option_segments(
     parsed: list[tuple[str, str, bool, _OptionStyleFlags]] = []
     for rel_start, rel_end in boundaries:
         seg_raw = stripped[rel_start:rel_end]
-        seg_clean = seg_raw.strip()
+        seg_clean = _clean_option_segment_md(seg_raw.strip())
         match = OPTION_LINE_RE.match(seg_clean)
         if not match:
             continue
@@ -289,7 +439,7 @@ def _parse_option_segments(
 
         seg_abs_start = leading_offset + rel_start + (len(seg_raw) - len(seg_raw.lstrip()))
         seg_abs_end = leading_offset + rel_start + len(seg_raw.rstrip())
-        content_abs_start = seg_abs_start + match.start(4)
+        content_abs_start = min(seg_abs_end, seg_abs_start + match.start(4))
 
         style_flags = _collect_span_flags(
             line_block,
@@ -302,8 +452,8 @@ def _parse_option_segments(
     return parsed
 
 
-def _detect_docx_style_answers(draft: _DraftQuestion) -> list[str]:
-    """Detect highlighted answer(s) from docx run styles per Azota priority rules."""
+def _detect_style_answers(draft: _DraftQuestion) -> list[str]:
+    """Detect highlighted answer(s) from docx/pdf run styles per Azota priority rules."""
     opt_keys = list(draft.options.keys())
     total_opts = len(opt_keys)
     if total_opts < 2:
@@ -314,7 +464,7 @@ def _detect_docx_style_answers(draft: _DraftQuestion) -> list[str]:
     if 1 <= len(underlined) <= total_opts - 1:
         return sorted(underlined)
 
-    # b. Highlight or non-black font color
+    # b. Highlight or non-base font color
     colored = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).color_or_hl]
     if 1 <= len(colored) <= total_opts - 1:
         return sorted(colored)
@@ -334,13 +484,13 @@ def _detect_docx_style_answers(draft: _DraftQuestion) -> list[str]:
 
 
 def _resolve_draft_answers(draft: _DraftQuestion, section: _SectionBuffer) -> Optional[list[str]]:
-    """Resolve correct answers following priority: explicit markers -> docx styles -> answer table."""
+    """Resolve correct answers following priority: explicit markers -> run styles -> answer table."""
     if draft.star_answers:
         return sorted(set(draft.star_answers))
     if draft.inline_answers:
         return sorted(set(draft.inline_answers))
 
-    styled_answers = _detect_docx_style_answers(draft)
+    styled_answers = _detect_style_answers(draft)
     if styled_answers:
         return styled_answers
 
@@ -407,13 +557,38 @@ def _merge_flags(target: _OptionStyleFlags, incoming: _OptionStyleFlags) -> None
     target.content_bold = target.content_bold or incoming.content_bold
 
 
+def _match_question_start(
+    cleaned_line: str,
+    current: Optional[_SectionBuffer],
+) -> Optional[tuple[int, str]]:
+    """Match 'Câu 1.', '**Câu 1.**', '### Câu 1.', or '1. ...' question headers."""
+    q_match = QUESTION_START_RE.match(cleaned_line)
+    if q_match:
+        return int(q_match.group(1)), q_match.group(2).strip()
+
+    # Numeric '1. Question...' only when not inside an active question still gathering options
+    can_start_numeric = (
+        current is None
+        or not current.drafts
+        or len(current.drafts[-1].options) >= 2
+    )
+    if can_start_numeric:
+        num_match = NUMERIC_QUESTION_START_RE.match(cleaned_line)
+        if num_match:
+            return int(num_match.group(1)), num_match.group(2).strip()
+    return None
+
+
 def _parse_blocks(
-    blocks: list[tuple[str, object]], default_title: Optional[str] = None
+    blocks: list[tuple[str, object]],
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
 ) -> list[ParsedExam]:
     """Parse sequential line/table blocks into one or more ParsedExam sections."""
     sections: list[_SectionBuffer] = []
     current: Optional[_SectionBuffer] = None
-    fallback_title = (default_title or "").strip() or "Đề thi tải lên"
+    fallback_title = (custom_title or default_title or "").strip() or "Đề thi tải lên"
+    detected_h1_title: Optional[str] = None
 
     for kind, payload in blocks:
         if kind == "table":
@@ -432,12 +607,20 @@ def _parse_blocks(
         if not stripped:
             continue
 
-        if SECTION_HEADER_RE.match(stripped):
-            current = _SectionBuffer(title=stripped)
+        # Ignore Markdown horizontal dividers & rule notes ('---', '**Quy ước:** ...')
+        if MD_SEPARATOR_RE.match(stripped) or RULE_NOTE_RE.match(stripped):
+            continue
+
+        # Inspect Markdown heading prefix if present
+        heading_match = MD_HEADING_RE.match(stripped)
+        cleaned_structural = _strip_md_inline(heading_match.group(2) if heading_match else stripped)
+
+        if SECTION_HEADER_RE.match(cleaned_structural):
+            current = _SectionBuffer(title=cleaned_structural)
             sections.append(current)
             continue
 
-        if EXPLANATION_HEADER_RE.match(stripped):
+        if EXPLANATION_HEADER_RE.match(cleaned_structural):
             if current is not None:
                 current.zone = "explanations"
                 current.current_exp_qnum = None
@@ -445,48 +628,59 @@ def _parse_blocks(
 
         # Check inline answer under a question BEFORE switching to section-level answer zone
         if current is not None and current.zone == "questions" and current.drafts:
-            inline_match = INLINE_ANSWER_RE.match(stripped)
+            inline_match = INLINE_ANSWER_RE.match(cleaned_structural)
             if inline_match:
                 inline_tokens = normalize_answer_tokens(inline_match.group(1))
                 if inline_tokens:
                     current.drafts[-1].inline_answers.extend(inline_tokens)
                     continue
 
-        if ANSWER_HEADER_RE.match(stripped):
+        if ANSWER_HEADER_RE.match(cleaned_structural):
             if current is not None:
                 current.zone = "answers"
             continue
 
         # Handle explanation lines
         if current is not None and current.zone == "explanations":
-            exp_match = EXPLANATION_ITEM_RE.match(stripped)
+            exp_match = EXPLANATION_ITEM_RE.match(cleaned_structural)
             if exp_match:
                 q_num = int(exp_match.group(1))
                 note = exp_match.group(2).strip()
                 current.current_exp_qnum = q_num
                 current.explanations_map.setdefault(q_num, []).append(note)
             elif current.current_exp_qnum is not None:
-                current.explanations_map[current.current_exp_qnum].append(stripped)
+                current.explanations_map[current.current_exp_qnum].append(cleaned_structural)
             continue
 
-        # Handle answer-key text lines (for .txt / pasted text)
+        # Handle answer-key text lines
         if current is not None and current.zone == "answers":
             _parse_answer_text_line(raw_line, current.answers_map)
             continue
 
-        # Check for new question start
-        q_match = QUESTION_START_RE.match(stripped)
-        if q_match:
+        # Check for new question start (supports **Câu 1.**, ### Câu 1., 1. ...)
+        q_start = _match_question_start(cleaned_structural, current)
+        if q_start is not None:
+            q_num, q_first_line = q_start
             if current is None:
-                current = _SectionBuffer(title=fallback_title, zone="questions")
+                initial_title = (
+                    custom_title.strip()
+                    if custom_title and custom_title.strip()
+                    else (detected_h1_title or fallback_title)
+                )
+                current = _SectionBuffer(title=initial_title, zone="questions")
                 sections.append(current)
             current.zone = "questions"
-            q_num = int(q_match.group(1))
-            q_first_line = q_match.group(2).strip()
             draft = _DraftQuestion(q_num=q_num)
             if q_first_line:
                 draft.content_lines.append(q_first_line)
             current.drafts.append(draft)
+            continue
+
+        # Non-question Markdown headings (# ĐỀ THI..., ## BỘ ĐỀ...)
+        if heading_match:
+            if heading_match.group(1) == "#" and detected_h1_title is None:
+                detected_h1_title = cleaned_structural
+            # Never append group headings onto a preceding question's last option
             continue
 
         if current is None:
@@ -524,19 +718,39 @@ def _parse_blocks(
                 active_draft.content_lines.append(raw_line.rstrip())
 
     parsed_exams = [_finalize_section(sec) for sec in sections]
-    # Apply custom title if user supplied one and there is only a single section
-    if default_title and len(parsed_exams) == 1 and parsed_exams[0].title == fallback_title:
-        parsed_exams[0].title = default_title.strip()
+    if len(parsed_exams) == 1:
+        if custom_title and custom_title.strip():
+            parsed_exams[0].title = custom_title.strip()
+        elif detected_h1_title and parsed_exams[0].title == fallback_title:
+            parsed_exams[0].title = detected_h1_title
     return parsed_exams
 
 
-def parse_docx_bytes(data: bytes, default_title: Optional[str] = None) -> list[ParsedExam]:
+def parse_docx_bytes(
+    data: bytes,
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+) -> list[ParsedExam]:
     """Parse a .docx byte buffer into ParsedExam objects."""
     blocks = _extract_docx_blocks(data)
-    return _parse_blocks(blocks, default_title=default_title)
+    return _parse_blocks(blocks, default_title=default_title, custom_title=custom_title)
 
 
-def parse_text(text: str, default_title: Optional[str] = None) -> list[ParsedExam]:
-    """Parse raw plain text (.txt or pasted input) into ParsedExam objects."""
+def parse_pdf_bytes(
+    data: bytes,
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+) -> list[ParsedExam]:
+    """Parse a .pdf byte buffer into ParsedExam objects with color/bold/highlight detection."""
+    blocks = _extract_pdf_blocks(data)
+    return _parse_blocks(blocks, default_title=default_title, custom_title=custom_title)
+
+
+def parse_text(
+    text: str,
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+) -> list[ParsedExam]:
+    """Parse raw plain text (.txt, Markdown, or pasted input) into ParsedExam objects."""
     blocks = _extract_text_blocks(text)
-    return _parse_blocks(blocks, default_title=default_title)
+    return _parse_blocks(blocks, default_title=default_title, custom_title=custom_title)
