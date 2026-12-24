@@ -450,6 +450,51 @@ D. CSS
         self.assertEqual(exam.questions[2].correct_answers_json, ["B", "D"])
         self.assertEqual(exam.questions[2].question_type, "multiple")
 
+    def test_pdf_red_answer_with_yellow_study_highlights_on_other_options(self):
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        y = 60
+
+        # Mirrors Q41: Option A is yellow-highlighted (study note), Option C is RED text (actual answer)
+        page.insert_text((50, y), "41. Phan phoi theo lao dong la cua xa hoi nao?", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 20
+        page.draw_rect(fitz.Rect(58, y - 12, 260, y + 4), color=(1, 1, 0), fill=(1, 1, 0))
+        page.insert_text((60, y), "A. Xa hoi cong san chu nghia", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 18
+        page.insert_text((60, y), "B. Xa hoi tu ban chu nghia", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 18
+        page.insert_text((60, y), "C. Xa hoi xa hoi chu nghia", fontsize=11, fontname="helv", color=(1, 0, 0))
+        y += 18
+        page.insert_text((60, y), "D. Xa hoi chiem huu no le", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 30
+
+        # Mirrors Q45: Options A, B, D all have yellow keyword highlights, while Option C is RED text
+        page.insert_text((50, y), "45. Dac trung ve kinh te cua CNXH la:", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 20
+        page.draw_rect(fitz.Rect(140, y - 12, 260, y + 4), color=(1, 1, 0), fill=(1, 1, 0))
+        page.insert_text((60, y), "A. Che do do nhan dan lam chu", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 18
+        page.draw_rect(fitz.Rect(75, y - 12, 180, y + 4), color=(1, 1, 0), fill=(1, 1, 0))
+        page.insert_text((60, y), "B. Giai phong giai cap", fontsize=11, fontname="helv", color=(0, 0, 0))
+        y += 18
+        page.insert_text((60, y), "C. Co nen kinh te phat trien cao", fontsize=11, fontname="helv", color=(1, 0, 0))
+        y += 18
+        page.draw_rect(fitz.Rect(75, y - 12, 180, y + 4), color=(1, 1, 0), fill=(1, 1, 0))
+        page.insert_text((60, y), "D. Co nha nuoc kieu moi", fontsize=11, fontname="helv", color=(0, 0, 0))
+
+        pdf_bytes = doc.tobytes()
+        doc.close()
+
+        exams = parse_pdf_bytes(pdf_bytes, default_title="CIII_Mixed_Highlight.pdf")
+        self.assertEqual(len(exams), 1)
+        exam = exams[0]
+        self.assertEqual(exam.warnings, [])
+        self.assertEqual(len(exam.questions), 2)
+        self.assertEqual(exam.questions[0].correct_answers_json, ["C"])
+        self.assertEqual(exam.questions[0].question_type, "single")
+        self.assertEqual(exam.questions[1].correct_answers_json, ["C"])
+        self.assertEqual(exam.questions[1].question_type, "single")
+
 
 if __name__ == "__main__":
     unittest.main()

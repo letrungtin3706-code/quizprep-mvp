@@ -81,7 +81,8 @@ class _StyledSpan:
     start: int
     end: int
     underline: bool = False
-    color_or_hl: bool = False
+    font_color: bool = False
+    highlight: bool = False
     bold: bool = False
 
 
@@ -94,7 +95,9 @@ class _LineBlock:
 @dataclass
 class _OptionStyleFlags:
     underline: bool = False
-    color_or_hl: bool = False
+    font_color: bool = False
+    highlight: bool = False
+    label_highlight: bool = False
     bold: bool = False
     content_bold: bool = False
 
@@ -148,8 +151,8 @@ def normalize_answer_tokens(raw_answer: str) -> list[str]:
     return sorted(letters)
 
 
-def _run_style_flags(run) -> tuple[bool, bool, bool]:
-    """Extract (underline, color_or_highlight, bold) from a python-docx Run."""
+def _run_style_flags(run) -> tuple[bool, bool, bool, bool]:
+    """Extract (underline, non_black_color, highlight, bold) from a python-docx Run."""
     underline = bool(run.underline)
     highlight = run.font.highlight_color is not None
     non_black_color = False
@@ -158,7 +161,7 @@ def _run_style_flags(run) -> tuple[bool, bool, bool]:
         if rgb_hex and rgb_hex not in ("000000", "AUTO"):
             non_black_color = True
     bold = bool(run.bold)
-    return underline, (highlight or non_black_color), bold
+    return underline, non_black_color, highlight, bold
 
 
 def _extract_paragraph_line_blocks(para: Paragraph) -> list[_LineBlock]:
@@ -172,7 +175,7 @@ def _extract_paragraph_line_blocks(para: Paragraph) -> list[_LineBlock]:
         r_text = run.text or ""
         if not r_text:
             continue
-        underline, color_or_hl, bold = _run_style_flags(run)
+        underline, font_color, highlight, bold = _run_style_flags(run)
         parts = r_text.split("\n")
         for idx, part in enumerate(parts):
             if idx > 0:
@@ -184,13 +187,14 @@ def _extract_paragraph_line_blocks(para: Paragraph) -> list[_LineBlock]:
                 start = cur_len
                 end = start + len(part)
                 cur_text_parts.append(part)
-                if underline or color_or_hl or bold:
+                if underline or font_color or highlight or bold:
                     cur_spans.append(
                         _StyledSpan(
                             start=start,
                             end=end,
                             underline=underline,
-                            color_or_hl=color_or_hl,
+                            font_color=font_color,
+                            highlight=highlight,
                             bold=bold,
                         )
                     )
@@ -317,7 +321,8 @@ def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
                                     start=start,
                                     end=end,
                                     underline=False,
-                                    color_or_hl=(is_diff_color or is_hl),
+                                    font_color=is_diff_color,
+                                    highlight=is_hl,
                                     bold=is_bold,
                                 )
                             )
@@ -451,8 +456,14 @@ def _collect_span_flags(
             continue
         if span.underline:
             flags.underline = True
-        if span.color_or_hl:
-            flags.color_or_hl = True
+        if span.font_color:
+            flags.font_color = True
+        if span.highlight:
+            flags.highlight = True
+            if content_start is not None and content_start > seg_start:
+                l_end = min(content_start, ov_end)
+                if ov_start < l_end and any(not ch.isspace() for ch in raw[ov_start:l_end]):
+                    flags.label_highlight = True
         if span.bold:
             flags.bold = True
             if content_start is not None:
@@ -541,12 +552,23 @@ def _detect_style_answers(draft: _DraftQuestion) -> list[str]:
     if 1 <= len(underlined) <= total_opts - 1:
         return sorted(underlined)
 
-    # b. Highlight or non-base font color
-    colored = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).color_or_hl]
-    if 1 <= len(colored) <= total_opts - 1:
-        return sorted(colored)
+    # b. Non-base font color (e.g., red/blue answer text — prioritized above keyword highlights)
+    font_colored = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).font_color]
+    if 1 <= len(font_colored) <= total_opts - 1:
+        return sorted(font_colored)
 
-    # c. Bold (only when differentiating; skip if all N option labels are uniformly bold)
+    # c. Highlight background (when font color does not differentiate options)
+    highlighted = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).highlight]
+    if 1 <= len(highlighted) <= total_opts - 1:
+        return sorted(highlighted)
+    if len(highlighted) == total_opts:
+        label_hl = [
+            k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).label_highlight
+        ]
+        if 1 <= len(label_hl) <= total_opts - 1:
+            return sorted(label_hl)
+
+    # d. Bold (only when differentiating; skip if all N option labels are uniformly bold)
     bolded = [k for k in opt_keys if draft.option_styles.get(k, _OptionStyleFlags()).bold]
     if 1 <= len(bolded) <= total_opts - 1:
         return sorted(bolded)
@@ -633,7 +655,9 @@ def _finalize_section(section: _SectionBuffer) -> ParsedExam:
 
 def _merge_flags(target: _OptionStyleFlags, incoming: _OptionStyleFlags) -> None:
     target.underline = target.underline or incoming.underline
-    target.color_or_hl = target.color_or_hl or incoming.color_or_hl
+    target.font_color = target.font_color or incoming.font_color
+    target.highlight = target.highlight or incoming.highlight
+    target.label_highlight = target.label_highlight or incoming.label_highlight
     target.bold = target.bold or incoming.bold
     target.content_bold = target.content_bold or incoming.content_bold
 
