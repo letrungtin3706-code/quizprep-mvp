@@ -688,6 +688,7 @@ def _parse_blocks(
     blocks: list[tuple[str, object]],
     default_title: Optional[str] = None,
     custom_title: Optional[str] = None,
+    join_soft_wraps: bool = False,
 ) -> list[ParsedExam]:
     """Parse sequential line/table blocks into one or more ParsedExam sections."""
     sections: list[_SectionBuffer] = []
@@ -833,7 +834,8 @@ def _parse_blocks(
             elif active_draft.options and active_draft.last_option_key:
                 # Continuation line of an option
                 last_key = active_draft.last_option_key
-                active_draft.options[last_key] += f"\n{stripped}"
+                sep = " " if join_soft_wraps else "\n"
+                active_draft.options[last_key] += f"{sep}{stripped}"
                 cont_flags = _collect_span_flags(
                     line_block,
                     seg_start=0,
@@ -842,8 +844,11 @@ def _parse_blocks(
                 )
                 _merge_flags(active_draft.option_styles[last_key], cont_flags)
             else:
-                # Preserve indentation for multi-line code snippets in question content
-                active_draft.content_lines.append(raw_line.rstrip())
+                # Preserve indentation for multi-line code snippets; join soft-wrapped PDF prose lines
+                if join_soft_wraps and active_draft.content_lines:
+                    active_draft.content_lines[-1] = f"{active_draft.content_lines[-1]} {stripped}".strip()
+                else:
+                    active_draft.content_lines.append(raw_line.rstrip())
 
     parsed_exams = [_finalize_section(sec) for sec in sections]
     if len(parsed_exams) == 1:
@@ -871,7 +876,12 @@ def parse_pdf_bytes(
 ) -> list[ParsedExam]:
     """Parse a .pdf byte buffer into ParsedExam objects with color/bold/highlight detection."""
     blocks = _extract_pdf_blocks(data)
-    return _parse_blocks(blocks, default_title=default_title, custom_title=custom_title)
+    return _parse_blocks(
+        blocks,
+        default_title=default_title,
+        custom_title=custom_title,
+        join_soft_wraps=True,
+    )
 
 
 def parse_text(

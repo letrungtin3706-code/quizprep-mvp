@@ -133,21 +133,56 @@
     return `${m} phút ${String(s).padStart(2, "0")} giây`;
   }
 
-  function renderQuestionBody(container, contentText) {
-    const lines = String(contentText || "").split("\n");
-    const promptLine = lines[0] || "";
-    container.appendChild(
-      el("p", "text-sm sm:text-base font-medium text-slate-900 leading-relaxed break-anywhere", promptLine)
-    );
-    if (lines.length > 1) {
-      const codeBody = lines.slice(1).join("\n");
-      const pre = el(
-        "pre",
-        "mt-2.5 p-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 font-mono text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-anywhere overflow-x-auto"
-      );
-      pre.textContent = codeBody;
-      container.appendChild(pre);
+  function looksLikeCodeSnippet(text) {
+    const s = String(text || "");
+    if (!s.trim()) return false;
+    if (/<[a-z!?\/][^>]*>/i.test(s)) return true;
+    if (/[{}]|=>|===|!==|\$_[A-Z]+|console\.|document\.|window\.|mysqli_/i.test(s)) return true;
+    if (
+      /^\s*(?:function|const|let|var|class|def|import|export|return|echo|print|SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|if\s*\(|for\s*\(|while\s*\(|switch\s*\(|#include|<\?php|\$[a-z_]\w*\s*=)/im.test(
+        s
+      )
+    ) {
+      return true;
     }
+    return false;
+  }
+
+  function formatDisplayProse(text) {
+    const raw = String(text || "");
+    if (!raw.includes("\n") || looksLikeCodeSnippet(raw)) return raw;
+    return raw
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function renderQuestionBody(container, contentText) {
+    const raw = String(contentText || "");
+    const lines = raw.split("\n");
+    if (lines.length > 1) {
+      const extraBody = lines.slice(1).join("\n");
+      if (looksLikeCodeSnippet(extraBody)) {
+        container.appendChild(
+          el("p", "text-sm sm:text-base font-medium text-slate-900 leading-relaxed break-anywhere", lines[0] || "")
+        );
+        const pre = el(
+          "pre",
+          "mt-2.5 p-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 font-mono text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-anywhere overflow-x-auto"
+        );
+        pre.textContent = extraBody;
+        container.appendChild(pre);
+        return;
+      }
+    }
+    container.appendChild(
+      el(
+        "p",
+        "text-sm sm:text-base font-medium text-slate-900 leading-relaxed whitespace-pre-wrap break-anywhere",
+        formatDisplayProse(raw)
+      )
+    );
   }
 
   // ==================== DRAFT PERSISTENCE (AC-02.3) ====================
@@ -1088,7 +1123,7 @@
         const textSpan = el(
           "span",
           "text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-anywhere",
-          optText
+          formatDisplayProse(optText)
         );
 
         label.appendChild(input);
@@ -1387,7 +1422,7 @@
         const left = el("div", "flex items-start gap-2.5 min-w-0");
         left.appendChild(el("span", "font-bold shrink-0", `${optKey}.`));
         left.appendChild(
-          el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", item.options_json[optKey])
+          el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", formatDisplayProse(item.options_json[optKey]))
         );
         row.appendChild(left);
 
@@ -1641,7 +1676,7 @@
       left.appendChild(input);
       left.appendChild(el("span", "font-bold text-xs sm:text-sm text-slate-700 shrink-0 mt-0.5", `${optKey}.`));
       left.appendChild(
-        el("span", "text-sm leading-relaxed whitespace-pre-wrap break-anywhere", q.options_json[optKey])
+        el("span", "text-sm leading-relaxed whitespace-pre-wrap break-anywhere", formatDisplayProse(q.options_json[optKey]))
       );
       label.appendChild(left);
 
@@ -1756,7 +1791,7 @@
       );
       optRow.appendChild(el("span", "font-bold shrink-0", `${optKey}.`));
       optRow.appendChild(
-        el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", card.options_json[optKey])
+        el("span", "whitespace-pre-wrap break-anywhere leading-relaxed", formatDisplayProse(card.options_json[optKey]))
       );
       frontOpts.appendChild(optRow);
     });

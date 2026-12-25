@@ -4,6 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QuizPrep MVP — Ôn thi Trắc nghiệm Trực tuyến</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/assets/logo/quizprep-icon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/logo/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/assets/logo/favicon-16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/logo/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta name="theme-color" content="#2563EB" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <link rel="stylesheet" href="/styles.css" />
@@ -15,15 +22,14 @@
       <button
         id="nav-logo-btn"
         type="button"
-        class="flex items-center gap-1.5 sm:gap-2 text-left rounded-lg px-0.5 sm:px-1 py-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 group"
+        aria-label="QuizPrep — Về trang chủ"
+        class="flex items-center gap-2 text-left rounded-lg px-0.5 sm:px-1 py-1 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 group"
       >
-        <span class="px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md bg-blue-600 text-white font-bold text-xs tracking-tight group-hover:bg-blue-700 transition-colors">
-          QP
-        </span>
-        <div>
-          <span class="font-bold text-slate-900 text-sm sm:text-base tracking-tight block leading-none">QuizPrep</span>
-          <span class="hidden sm:block text-[11px] text-slate-500 font-medium mt-0.5">Ôn thi trắc nghiệm trực tuyến</span>
-        </div>
+        <img
+          src="/assets/logo/quizprep-logo.svg"
+          alt="QuizPrep"
+          class="h-7 sm:h-8 w-auto block transition-opacity group-hover:opacity-90"
+        />
       </button>
 
       <div class="flex items-center gap-1 sm:gap-2 shrink-0">
