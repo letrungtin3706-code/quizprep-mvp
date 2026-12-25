@@ -17,6 +17,7 @@
 
   const DRAFT_STORAGE_KEY = "quizprep_active_session_v1";
   const AUTH_TOKEN_KEY = "quizprep_auth_token_v1";
+  const ADMIN_KEY_STORAGE = "quizprep_admin_key_v1";
   const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2MB
 
   // ==================== STATE ====================
@@ -26,6 +27,7 @@
     selectedSubject: "",
     selectedTag: "",
     currentUser: null,
+    isAdmin: false,
     googleClientId: "",
     googleInitialized: false,
     pendingOtpEmail: "",
@@ -268,12 +270,33 @@
     }
   }
 
+  function getAdminKey() {
+    try {
+      return localStorage.getItem(ADMIN_KEY_STORAGE) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function setAdminKey(key) {
+    try {
+      if (key) localStorage.setItem(ADMIN_KEY_STORAGE, key);
+      else localStorage.removeItem(ADMIN_KEY_STORAGE);
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
   async function apiFetch(path, options = {}) {
     const url = `${API_BASE}${path}`;
     const headers = new Headers(options.headers || {});
     const token = getAuthToken();
     if (token && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`);
+    }
+    const adminKey = getAdminKey();
+    if (adminKey && !headers.has("X-Admin-Key")) {
+      headers.set("X-Admin-Key", adminKey);
     }
     const response = await fetch(url, { ...options, headers });
     let data = null;
@@ -432,7 +455,7 @@
       return;
     }
 
-    const isLoggedIn = Boolean(state.currentUser);
+    const isLoggedIn = Boolean(state.currentUser || state.isAdmin);
 
     exams.forEach((exam) => {
       const card = el(
@@ -2463,10 +2486,101 @@
     }
   }
 
+  // ==================== ADMIN MODE (NO-LOGIN MANAGE) ====================
+  function updateAdminModeUI() {
+    const btn = $("btn-admin-mode");
+    if (!btn) return;
+    if (state.isAdmin) {
+      btn.textContent = "Admin ✓ (Thoát)";
+      btn.className =
+        "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors";
+    } else {
+      btn.textContent = "Admin";
+      btn.className =
+        "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors";
+    }
+  }
+
+  function openAdminModal() {
+    $("admin-modal-error").classList.add("hidden");
+    $("admin-key-input").value = "";
+    $("admin-modal").classList.remove("hidden");
+    setTimeout(() => $("admin-key-input").focus(), 30);
+  }
+
+  function closeAdminModal() {
+    $("admin-modal").classList.add("hidden");
+  }
+
+  function handleAdminButtonClick() {
+    if (state.isAdmin) {
+      setAdminKey("");
+      state.isAdmin = false;
+      updateAdminModeUI();
+      renderExamsGrid(getFilteredExams());
+      showToast("Đã tắt Chế độ Admin.");
+      return;
+    }
+    openAdminModal();
+  }
+
+  async function handleAdminFormSubmit(event) {
+    event.preventDefault();
+    const key = $("admin-key-input").value.trim();
+    const errBox = $("admin-modal-error");
+    const submitBtn = $("admin-modal-submit");
+    errBox.classList.add("hidden");
+    if (!key) return;
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang kiểm tra...";
+    try {
+      await apiFetch("/api/auth/admin-verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ admin_key: key }),
+      });
+      setAdminKey(key);
+      state.isAdmin = true;
+      closeAdminModal();
+      updateAdminModeUI();
+      renderExamsGrid(getFilteredExams());
+      showToast("Đã bật Chế độ Admin — bạn có thể Sửa/Xóa đề ngay!");
+    } catch (err) {
+      errBox.textContent = err.message || "Mã Admin không chính xác.";
+      errBox.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Xác nhận";
+    }
+  }
+
+  async function restoreAdminSession() {
+    const saved = getAdminKey();
+    if (!saved) {
+      state.isAdmin = false;
+      updateAdminModeUI();
+      return;
+    }
+    try {
+      await apiFetch("/api/auth/admin-verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ admin_key: saved }),
+      });
+      state.isAdmin = true;
+    } catch (_) {
+      setAdminKey("");
+      state.isAdmin = false;
+    }
+    updateAdminModeUI();
+    renderExamsGrid(getFilteredExams());
+  }
+
   // ==================== MANAGE / EDIT EXAM VIEW (v1.3) ====================
   async function openManageExam(examId) {
-    if (!state.currentUser) {
-      openAuthModal("login");
+    if (!state.currentUser && !state.isAdmin) {
+      openAdminModal();
       return;
     }
     stopTimer();
@@ -2960,12 +3074,22 @@
     $("btn-manage-back").addEventListener("click", goHome);
     $("manage-exam-form").addEventListener("submit", handleManageSaveExam);
     $("btn-manage-delete-exam").addEventListener("click", handleManageDeleteExam);
+
+    // Admin Mode (no-login manage)
+    $("btn-admin-mode").addEventListener("click", handleAdminButtonClick);
+    $("admin-modal-close").addEventListener("click", closeAdminModal);
+    $("admin-modal-cancel").addEventListener("click", closeAdminModal);
+    $("admin-modal-form").addEventListener("submit", handleAdminFormSubmit);
+    $("admin-modal").addEventListener("click", (e) => {
+      if (e.target === $("admin-modal")) closeAdminModal();
+    });
   }
 
   async function init() {
     bindEvents();
     loadAuthConfig();
     loadCurrentUser();
+    restoreAdminSession();
 
     const examsPromise = loadExams();
 

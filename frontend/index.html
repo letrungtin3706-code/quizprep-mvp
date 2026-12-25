@@ -145,13 +145,22 @@
             <h2 class="text-lg sm:text-xl font-bold text-slate-900">Bộ đề thi có sẵn</h2>
             <p class="text-xs sm:text-sm text-slate-500">Chọn một bộ đề để thiết lập thời gian và bắt đầu thi thử</p>
           </div>
-          <button
-            id="btn-refresh-exams"
-            type="button"
-            class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition"
-          >
-            Làm mới
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              id="btn-admin-mode"
+              type="button"
+              class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors"
+            >
+              Admin
+            </button>
+            <button
+              id="btn-refresh-exams"
+              type="button"
+              class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors"
+            >
+              Làm mới
+            </button>
+          </div>
         </div>
 
         <!-- Search & Subject/Tag Filter Bar (v1.3) -->
@@ -1363,6 +1372,56 @@
           Vẫn nộp bài
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Admin Mode Modal -->
+  <div id="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between gap-2">
+        <h3 id="admin-modal-title" class="text-base sm:text-lg font-bold text-slate-900">Bật Chế độ Admin</h3>
+        <button
+          id="admin-modal-close"
+          type="button"
+          aria-label="Đóng"
+          class="px-2 py-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 text-sm font-semibold transition-colors"
+        >
+          ✕
+        </button>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+        Nhập mã quản trị để mở quyền <strong>Sửa đề</strong> và <strong>Xóa đề</strong> trực tiếp mà không cần đăng nhập.
+      </p>
+      <div id="admin-modal-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"></div>
+      <form id="admin-modal-form" class="space-y-3">
+        <div>
+          <label for="admin-key-input" class="block text-xs font-medium text-slate-700 mb-1">Mã Admin</label>
+          <input
+            id="admin-key-input"
+            type="password"
+            required
+            autocomplete="off"
+            placeholder="Nhập mã Admin..."
+            class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button
+            id="admin-modal-cancel"
+            type="button"
+            class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors"
+          >
+            Hủy
+          </button>
+          <button
+            id="admin-modal-submit"
+            type="submit"
+            class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-blue-600 text-white text-sm font-semibold transition-colors"
+          >
+            Xác nhận
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 

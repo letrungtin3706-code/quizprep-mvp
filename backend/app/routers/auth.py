@@ -3,6 +3,7 @@ import logging
 import smtplib
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth_utils import (
@@ -13,6 +14,7 @@ from app.auth_utils import (
     get_current_user,
     get_google_client_id,
     hash_password,
+    is_valid_admin_key,
     send_otp_email,
     verify_google_credential,
     verify_password,
@@ -296,3 +298,18 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     return MessageResponse(
         message="Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới."
     )
+
+
+class AdminVerifyRequest(BaseModel):
+    admin_key: str
+
+
+@router.post("/admin-verify")
+def verify_admin_key(payload: AdminVerifyRequest):
+    """Verify the Admin Mode passcode without requiring Gmail/Google login."""
+    if not is_valid_admin_key(payload.admin_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Mã Admin không chính xác.",
+        )
+    return {"is_admin": True, "message": "Đã bật Chế độ Admin thành công."}

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
-from app.auth_utils import get_current_user, get_optional_current_user
+from app.auth_utils import get_optional_current_user, require_admin_or_user
 from app.database import get_db
 from app.models import Attempt, Exam, Question, User
 from app.parser import ParsedExam, parse_docx_bytes, parse_pdf_bytes, parse_text
@@ -463,7 +463,7 @@ def get_exam_study_materials(
 def update_exam(
     exam_id: int,
     payload: ExamUpdateRequest,
-    _current_user: User = Depends(get_current_user),
+    _current_user: Optional[User] = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
     """Update exam metadata (title, description, subject, tags) for authenticated users."""
@@ -492,7 +492,7 @@ def update_exam(
 @router.delete("/exams/{exam_id}", response_model=MessageResponse)
 def delete_exam(
     exam_id: int,
-    _current_user: User = Depends(get_current_user),
+    _current_user: Optional[User] = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
     """Delete an exam and its cascade-linked questions/attempts."""
@@ -512,7 +512,7 @@ def delete_exam(
 def update_question(
     question_id: int,
     payload: QuestionUpdateRequest,
-    _current_user: User = Depends(get_current_user),
+    _current_user: Optional[User] = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
     """Update a question's content, options, correct answers, and explanation."""
@@ -552,7 +552,7 @@ def update_question(
 @router.delete("/questions/{question_id}")
 def delete_question(
     question_id: int,
-    _current_user: User = Depends(get_current_user),
+    _current_user: Optional[User] = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
     """Delete a single question and recalculate parent exam's total_questions."""

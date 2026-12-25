@@ -9,7 +9,7 @@ import smtplib
 from typing import Optional
 
 import bcrypt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
@@ -41,6 +41,18 @@ def get_jwt_secret() -> str:
 def get_google_client_id() -> str:
     """Return configured Google OAuth Client ID from environment."""
     return os.getenv("GOOGLE_CLIENT_ID", "").strip()
+
+
+def get_admin_key() -> str:
+    """Return configured ADMIN_KEY from environment (defaults to 'quizprep-admin')."""
+    return os.getenv("ADMIN_KEY", "").strip() or "quizprep-admin"
+
+
+def is_valid_admin_key(candidate: Optional[str]) -> bool:
+    """Constant-time check for X-Admin-Key header / Admin Mode passcode."""
+    if not candidate or not candidate.strip():
+        return False
+    return secrets.compare_digest(candidate.strip(), get_admin_key())
 
 
 def hash_password(password: str) -> str:
@@ -262,3 +274,21 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def require_admin_or_user(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """Allow either a valid X-Admin-Key header (Admin Mode without login) or a valid Bearer JWT."""
+    if is_valid_admin_key(x_admin_key):
+        return None
+    user = _resolve_user_from_credentials(credentials, db)
+    if user is not None:
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Vui lòng đăng nhập hoặc bật Chế độ Admin để thực hiện thao tác này.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
