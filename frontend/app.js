@@ -495,11 +495,11 @@
 
       const subActions = el(
         "div",
-        isLoggedIn ? "grid grid-cols-2 gap-2" : "flex"
+        isLoggedIn ? "grid grid-cols-3 gap-2" : "flex"
       );
       const shareBtn = el(
         "button",
-        "w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-200 transition",
+        "w-full py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors",
         "Chia sẻ"
       );
       shareBtn.type = "button";
@@ -509,12 +509,21 @@
       if (isLoggedIn) {
         const editBtn = el(
           "button",
-          "w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition",
+          "w-full py-2 px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors",
           "Sửa đề"
         );
         editBtn.type = "button";
         editBtn.addEventListener("click", () => openManageExam(exam.id));
         subActions.appendChild(editBtn);
+
+        const deleteBtn = el(
+          "button",
+          "w-full py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold border border-rose-200 transition-colors",
+          "Xóa đề"
+        );
+        deleteBtn.type = "button";
+        deleteBtn.addEventListener("click", () => handleCardDeleteExam(exam));
+        subActions.appendChild(deleteBtn);
       }
 
       actions.appendChild(subActions);
@@ -2696,6 +2705,24 @@
       saveBtn.disabled = false;
       saveBtn.textContent = "Lưu thông tin đề";
     }
+  }
+
+  function handleCardDeleteExam(exam) {
+    if (!exam || !exam.id) return;
+    openConfirmModal(
+      "Xóa bộ đề thi",
+      `Bạn có chắc chắn muốn xóa toàn bộ đề "${exam.title}" và tất cả câu hỏi bên trong không? Hành động này không thể hoàn tác.`,
+      "Xóa bộ đề",
+      async () => {
+        try {
+          await apiFetch(`/api/exams/${exam.id}`, { method: "DELETE" });
+          await loadExams();
+          showToast("Đã xóa bộ đề!");
+        } catch (err) {
+          showToast(`Không thể xóa bộ đề: ${err.message}`);
+        }
+      }
+    );
   }
 
   function handleManageDeleteExam() {
