@@ -1,11 +1,74 @@
-/* Custom polish complementing Tailwind CSS CDN */
+/* QuizPrep — Editorial Study Studio Theme */
+:root {
+  --qp-paper: #FAF9F5;
+  --qp-paper-inset: #F3F1EA;
+  --qp-surface: #FFFFFF;
+  --qp-border: #E5E2D9;
+  --qp-border-strong: #D4D0C4;
+  --qp-ink: #0F172A;
+  --qp-ink-muted: #526075;
+  --qp-blue: #2563EB;
+  --qp-blue-hover: #1D4ED8;
+  --qp-emerald: #10B981;
+  --qp-emerald-dark: #059669;
+}
+
 html {
   scroll-behavior: smooth;
+  font-family: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--qp-paper);
+  color: var(--qp-ink);
+}
+
+body {
+  background-color: var(--qp-paper);
+  color: var(--qp-ink);
+}
+
+.font-editorial {
+  font-family: "Lora", Georgia, "Times New Roman", serif;
+}
+
+.font-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Warm editorial paper surfaces */
+.studio-card {
+  background-color: var(--qp-surface);
+  border: 1px solid var(--qp-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 10px 28px -16px rgba(15, 23, 42, 0.07);
+}
+
+.studio-inset {
+  background-color: var(--qp-paper-inset);
+  border: 1px solid var(--qp-border);
+}
+
+/* Stacked desk paper effect for Hero Interactive Exam Sheet (no 3D gimmicks) */
+.desk-sheet-stack {
+  position: relative;
+}
+
+.desk-sheet-stack::before {
+  content: "";
+  position: absolute;
+  inset: 6px -6px -8px 8px;
+  border-radius: 1.5rem;
+  background-color: #EFECE2;
+  border: 1px solid #DFDBD0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.desk-sheet-front {
+  position: relative;
+  z-index: 1;
 }
 
 /* Global accessible keyboard focus indicator */
 :focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--qp-blue);
   outline-offset: 2px;
 }
 
@@ -13,6 +76,11 @@ html {
 .break-anywhere {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* Deep Focus reading measure for exam questions */
+.exam-reading-stream {
+  max-width: 52rem;
 }
 
 /* Subtle custom scrollbar for question navigator */
@@ -24,7 +92,7 @@ html {
 
 #exam-nav-desktop::-webkit-scrollbar-thumb,
 #exam-nav-mobile::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
+  background-color: #cbc7bc;
   border-radius: 9999px;
 }
 
@@ -39,7 +107,7 @@ html {
 }
 
 .quizprep-skeleton {
-  background-color: #f1f5f9;
+  background-color: #EFECE3;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -16,6 +16,7 @@ class ExamSummary(BaseModel):
     description: Optional[str] = None
     subject: Optional[str] = None
     tags: Optional[str] = None
+    owner_id: Optional[int] = None
     total_questions: int
     created_at: datetime
 
@@ -55,6 +56,7 @@ class UploadedExamItem(BaseModel):
     description: Optional[str] = None
     subject: Optional[str] = None
     tags: Optional[str] = None
+    owner_id: Optional[int] = None
     total_questions: int
     warnings: list[str] = Field(default_factory=list)
 

@@ -42,6 +42,7 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     attempts = relationship("Attempt", back_populates="user")
+    exams = relationship("Exam", back_populates="owner")
 
 
 class EmailOTP(Base):
@@ -67,8 +68,11 @@ class Exam(Base):
     description = Column(Text, nullable=True)
     subject = Column(String(255), nullable=True, index=True)
     tags = Column(String(500), nullable=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     total_questions = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    owner = relationship("User", back_populates="exams")
 
     questions = relationship(
         "Question",

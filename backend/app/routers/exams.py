@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
-from app.auth_utils import get_optional_current_user, require_admin_or_user
+from app.auth_utils import ADMIN_ACTOR, get_optional_current_user, require_admin_or_user
 from app.database import get_db
 from app.models import Attempt, Exam, Question, User
 from app.parser import ParsedExam, parse_docx_bytes, parse_pdf_bytes, parse_text
@@ -150,6 +150,7 @@ async def upload_exam(
     title: Optional[str] = Form(default=None),
     subject: Optional[str] = Form(default=None),
     tags: Optional[str] = Form(default=None),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """Upload a .docx/.txt file or paste raw text to parse into one or more exams."""
@@ -245,7 +246,14 @@ async def upload_exam(
 
     clean_subject = _normalize_optional_text(subject)
     clean_tags = _normalize_tags(tags)
-    created_exams = save_parsed_exams(db, valid_sections, subject=clean_subject, tags=clean_tags)
+    owner_id = current_user.id if isinstance(current_user, User) else None
+    created_exams = save_parsed_exams(
+        db,
+        valid_sections,
+        subject=clean_subject,
+        tags=clean_tags,
+        owner_id=owner_id,
+    )
     all_warnings: list[str] = []
     exam_items: list[UploadedExamItem] = []
     multi_section = len(created_exams) > 1
@@ -263,6 +271,7 @@ async def upload_exam(
                 description=exam_obj.description,
                 subject=exam_obj.subject,
                 tags=exam_obj.tags,
+                owner_id=exam_obj.owner_id,
                 total_questions=exam_obj.total_questions,
                 warnings=sec.warnings,
             )
@@ -459,20 +468,33 @@ def get_exam_study_materials(
     )
 
 
+def _assert_can_manage_exam(exam: Exam, actor: object) -> None:
+    """Allow super-admin (ADMIN_ACTOR) or the exact owner_id of the exam; raise 403 otherwise."""
+    if actor is ADMIN_ACTOR or getattr(actor, "is_admin", False) is True:
+        return
+    if isinstance(actor, User) and exam.owner_id is not None and exam.owner_id == actor.id:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Bạn không có quyền chỉnh sửa hoặc xóa bộ đề của người khác.",
+    )
+
+
 @router.put("/exams/{exam_id}", response_model=ExamSummary)
 def update_exam(
     exam_id: int,
     payload: ExamUpdateRequest,
-    _current_user: Optional[User] = Depends(require_admin_or_user),
+    _current_user: object = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
-    """Update exam metadata (title, description, subject, tags) for authenticated users."""
+    """Update exam metadata (title, description, subject, tags) for owner or Admin."""
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if exam is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy bộ đề thi.",
         )
+    _assert_can_manage_exam(exam, _current_user)
 
     fields_set = payload.model_fields_set
     if "title" in fields_set and payload.title is not None:
@@ -492,16 +514,17 @@ def update_exam(
 @router.delete("/exams/{exam_id}", response_model=MessageResponse)
 def delete_exam(
     exam_id: int,
-    _current_user: Optional[User] = Depends(require_admin_or_user),
+    _current_user: object = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
-    """Delete an exam and its cascade-linked questions/attempts."""
+    """Delete an exam and its cascade-linked questions/attempts (owner or Admin only)."""
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if exam is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy bộ đề thi.",
         )
+    _assert_can_manage_exam(exam, _current_user)
 
     db.delete(exam)
     db.commit()
@@ -512,16 +535,18 @@ def delete_exam(
 def update_question(
     question_id: int,
     payload: QuestionUpdateRequest,
-    _current_user: Optional[User] = Depends(require_admin_or_user),
+    _current_user: object = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
-    """Update a question's content, options, correct answers, and explanation."""
-    question = db.query(Question).filter(Question.id == question_id).first()
+    """Update a question's content, options, correct answers, and explanation (owner or Admin only)."""
+    question = db.query(Question).options(joinedload(Question.exam)).filter(Question.id == question_id).first()
     if question is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy câu hỏi.",
         )
+    if question.exam is not None:
+        _assert_can_manage_exam(question.exam, _current_user)
 
     missing_keys = [ans for ans in payload.correct_answers_json if ans not in payload.options_json]
     if missing_keys:
@@ -552,16 +577,18 @@ def update_question(
 @router.delete("/questions/{question_id}")
 def delete_question(
     question_id: int,
-    _current_user: Optional[User] = Depends(require_admin_or_user),
+    _current_user: object = Depends(require_admin_or_user),
     db: Session = Depends(get_db),
 ):
-    """Delete a single question and recalculate parent exam's total_questions."""
-    question = db.query(Question).filter(Question.id == question_id).first()
+    """Delete a single question and recalculate parent exam's total_questions (owner or Admin only)."""
+    question = db.query(Question).options(joinedload(Question.exam)).filter(Question.id == question_id).first()
     if question is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy câu hỏi.",
         )
+    if question.exam is not None:
+        _assert_can_manage_exam(question.exam, _current_user)
 
     exam_id = question.exam_id
     db.delete(question)

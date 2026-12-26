@@ -63,6 +63,7 @@ class TestV13Features(unittest.TestCase):
         cols = {c["name"] for c in inspect(self.engine).get_columns("exams")}
         self.assertIn("subject", cols)
         self.assertIn("tags", cols)
+        self.assertIn("owner_id", cols)
 
     def test_forgot_and_reset_password_flow(self):
         Base.metadata.create_all(bind=self.engine)
@@ -144,8 +145,20 @@ class TestV13Features(unittest.TestCase):
 
             raw1 = "Câu 1. Q1?\n*A. True\nB. False\nCâu 2. Q2?\nA. 1\n*B. 2\n"
             raw2 = "Câu 1. SQL?\n*A. SELECT\nB. DROP\n"
-            e1 = save_parsed_exams(db, parse_text(raw1, default_title="Đề PHP"), subject="Lập trình Web", tags="PHP, Cơ bản")[0]
-            e2 = save_parsed_exams(db, parse_text(raw2, default_title="Đề MySQL"), subject="Cơ sở dữ liệu", tags="SQL, MySQL")[0]
+            e1 = save_parsed_exams(
+                db,
+                parse_text(raw1, default_title="Đề PHP"),
+                subject="Lập trình Web",
+                tags="PHP, Cơ bản",
+                owner_id=user.id,
+            )[0]
+            e2 = save_parsed_exams(
+                db,
+                parse_text(raw2, default_title="Đề MySQL"),
+                subject="Cơ sở dữ liệu",
+                tags="SQL, MySQL",
+                owner_id=user.id,
+            )[0]
 
             self.assertEqual(len(list_exams(q="PHP", subject=None, tag=None, db=db)), 1)
             self.assertEqual(len(list_exams(q=None, subject="Cơ sở dữ liệu", tag=None, db=db)), 1)

@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuizPrep Admin — Không Gian Quản Trị Hệ Thống</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/assets/logo/quizprep-icon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/logo/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/assets/logo/favicon-16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/logo/apple-touch-icon.png" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#2563EB" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Lora:ital,wght@0,500;1,400;1,500&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="min-h-screen bg-[#FAF9F5] text-slate-900 antialiased overflow-x-hidden flex flex-col">
+  <!-- ==================== GATE 1: ADMIN LOGIN ==================== -->
+  <section
+    id="admin-gate-view"
+    class="flex-1 flex items-center justify-center px-4 py-12"
+  >
+    <div class="w-full max-w-md studio-card rounded-3xl p-6 sm:p-8 space-y-6">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="6 6 108 108"
+            aria-hidden="true"
+            class="w-9 h-9 shrink-0"
+          >
+            <rect x="6" y="6" width="108" height="108" rx="28" fill="#2563EB" />
+            <circle cx="55" cy="55" r="27" fill="none" stroke="#FFFFFF" stroke-width="13" />
+            <path
+              d="M61 74L74 61L92 79L98 98L79 92Z"
+              fill="#10B981"
+              stroke="#2563EB"
+              stroke-width="6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+            <path d="M93.4 93.4L90.5 84.2L84.2 90.5Z" fill="#0F172A" />
+          </svg>
+          <div>
+            <span class="font-extrabold text-slate-900 text-lg tracking-tight block leading-none">
+              Quiz<span class="text-blue-600">Prep</span>
+            </span>
+            <span class="text-xs text-slate-500 font-medium">Admin Workspace</span>
+          </div>
+        </div>
+        <a
+          href="/"
+          class="text-xs font-semibold text-slate-600 hover:text-blue-600 transition-colors"
+        >
+          ← Trang người dùng
+        </a>
+      </div>
+
+      <div class="space-y-1.5">
+        <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+          Xác thực quyền <span class="font-editorial italic font-medium text-blue-600">quản trị viên</span>
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+          Nhập mã khóa quản trị (<code class="font-code text-xs bg-[#F3F1EA] px-1.5 py-0.5 rounded">ADMIN_SECRET</code>) để mở bảng điều hành thống kê realtime, quản lý bộ đề và tài khoản.
+        </p>
+      </div>
+
+      <div
+        id="gate-error-box"
+        class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs sm:text-sm text-rose-800 font-medium"
+      ></div>
+
+      <form id="admin-gate-form" class="space-y-4">
+        <div>
+          <label for="gate-secret-input" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1.5">
+            Mã quản trị
+          </label>
+          <input
+            id="gate-secret-input"
+            type="password"
+            required
+            autocomplete="current-password"
+            placeholder="Nhập mã quản trị..."
+            class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+          />
+        </div>
+        <button
+          id="btn-gate-submit"
+          type="submit"
+          class="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-blue-600 disabled:bg-slate-400 text-white text-sm font-semibold shadow-sm transition-colors"
+        >
+          Mở không gian quản trị →
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ==================== GATE 2: AUTHENTICATED ADMIN WORKSPACE ==================== -->
+  <div id="admin-workspace-view" class="hidden flex-1 flex flex-col">
+    <!-- Top Workspace Header -->
+    <header class="sticky top-0 z-30 bg-white border-b border-[#E5E2D9]">
+      <div class="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="6 6 108 108"
+            aria-hidden="true"
+            class="w-8 h-8 shrink-0"
+          >
+            <rect x="6" y="6" width="108" height="108" rx="28" fill="#2563EB" />
+            <circle cx="55" cy="55" r="27" fill="none" stroke="#FFFFFF" stroke-width="13" />
+            <path
+              d="M61 74L74 61L92 79L98 98L79 92Z"
+              fill="#10B981"
+              stroke="#2563EB"
+              stroke-width="6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+            <path d="M93.4 93.4L90.5 84.2L84.2 90.5Z" fill="#0F172A" />
+          </svg>
+          <div class="leading-tight truncate">
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold text-slate-900 text-base sm:text-lg tracking-tight">
+                Quiz<span class="text-blue-600">Prep</span>
+              </span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-semibold">
+                Admin
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <a
+            href="/"
+            class="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-700 bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] whitespace-nowrap transition-colors"
+          >
+            Về trang người dùng ↗
+          </a>
+          <button
+            id="btn-admin-logout"
+            type="button"
+            class="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 whitespace-nowrap transition-colors"
+          >
+            Đăng xuất Admin
+          </button>
+        </div>
+      </div>
+
+      <!-- Workspace Navigation Tabs -->
+      <div class="border-t border-[#EFECE2] bg-[#FAF9F5]">
+        <nav
+          aria-label="Điều hướng quản trị"
+          class="max-w-6xl mx-auto px-3 sm:px-6 flex items-center gap-1 overflow-x-auto py-1.5"
+        >
+          <button
+            type="button"
+            data-tab="overview"
+            class="admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-900 border border-[#DFDBD0] shadow-sm whitespace-nowrap transition-colors"
+          >
+            Tổng quan
+          </button>
+          <button
+            type="button"
+            data-tab="exams"
+            class="admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors"
+          >
+            Quản lý Bộ đề
+          </button>
+          <button
+            type="button"
+            data-tab="users"
+            class="admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors"
+          >
+            Quản lý Người dùng
+          </button>
+          <button
+            type="button"
+            data-tab="attempts"
+            class="admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors"
+          >
+            Lịch sử nộp bài gần đây
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Admin Content -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-6 sm:py-8 space-y-7">
+      <!-- ==================== AREA 1: FLAT REALTIME KPI ROW (ZERO CARD-IN-CARD) ==================== -->
+      <section aria-label="Chỉ số hệ thống thời gian thực" class="space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Số liệu thời gian thực</h2>
+            <span id="stats-updated-label" class="text-xs font-code text-slate-500"></span>
+          </div>
+          <button
+            id="btn-refresh-stats"
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-[#F3F1EA] border border-[#DFDBD0] transition-colors"
+          >
+            Làm mới số liệu
+          </button>
+        </div>
+
+        <!-- Direct flat 4-column grid: NO outer card wrapping inner cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl p-4 space-y-1">
+            <div class="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+              <span>Đang online</span>
+              <span class="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                LIVE
+              </span>
+            </div>
+            <div id="kpi-online" class="text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums pt-0.5">
+              —
+            </div>
+            <p class="text-[11px] text-slate-500">Trong 60 giây gần nhất</p>
+          </div>
+
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl p-4 space-y-1">
+            <p class="text-xs font-semibold text-slate-600">Tổng bộ đề</p>
+            <div id="kpi-exams" class="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums pt-0.5">
+              —
+            </div>
+            <p class="text-[11px] text-slate-500">Đang mở trên hệ thống</p>
+          </div>
+
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl p-4 space-y-1">
+            <p class="text-xs font-semibold text-slate-600">Lượt nộp hôm nay / tổng</p>
+            <div class="flex items-baseline gap-1.5 flex-wrap pt-0.5">
+              <span id="kpi-attempts-today" class="text-2xl sm:text-3xl font-extrabold text-blue-600 tabular-nums">
+                —
+              </span>
+              <span id="kpi-attempts-total" class="text-xs sm:text-sm font-semibold text-slate-500 tabular-nums">
+                / —
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-500">Theo ngày Việt Nam (UTC+7)</p>
+          </div>
+
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl p-4 space-y-1">
+            <p class="text-xs font-semibold text-slate-600">Tổng tài khoản</p>
+            <div id="kpi-users" class="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums pt-0.5">
+              —
+            </div>
+            <p class="text-[11px] text-slate-500">Đã đăng ký trên hệ thống</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB PANEL 1: OVERVIEW ==================== -->
+      <section id="panel-overview" class="space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <!-- Recent Submissions Snapshot -->
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl overflow-hidden">
+            <div class="px-4 sm:px-5 py-3.5 border-b border-[#EAE7DE] flex items-center justify-between gap-2">
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Hoạt động nộp bài mới nhất</h3>
+              <button
+                type="button"
+                data-jump-tab="attempts"
+                class="text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors"
+              >
+                Xem đủ 20 lượt →
+              </button>
+            </div>
+            <div id="overview-attempts-list" class="divide-y divide-[#EFECE2]"></div>
+          </div>
+
+          <!-- Recent Exams Snapshot -->
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl overflow-hidden">
+            <div class="px-4 sm:px-5 py-3.5 border-b border-[#EAE7DE] flex items-center justify-between gap-2">
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Bộ đề mới nhất</h3>
+              <button
+                type="button"
+                data-jump-tab="exams"
+                class="text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors"
+              >
+                Quản lý tất cả đề →
+              </button>
+            </div>
+            <div id="overview-exams-list" class="divide-y divide-[#EFECE2]"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB PANEL 2: EXAMS FULL CRUD ==================== -->
+      <section id="panel-exams" class="hidden space-y-5">
+        <!-- Exam List Subview -->
+        <div id="admin-exams-list-view" class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex-1 max-w-md">
+              <label for="admin-exam-search" class="sr-only">Tìm kiếm bộ đề</label>
+              <input
+                id="admin-exam-search"
+                type="search"
+                placeholder="Tìm theo tên đề, môn học, người tạo..."
+                class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <div class="flex items-center gap-2">
+              <button
+                id="btn-toggle-create-exam"
+                type="button"
+                class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors"
+              >
+                + Tạo đề mới
+              </button>
+              <button
+                id="btn-reload-exams"
+                type="button"
+                class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors"
+              >
+                Tải lại
+              </button>
+            </div>
+          </div>
+
+          <!-- Collapsible Create Exam Form in Admin -->
+          <div id="admin-create-exam-box" class="hidden bg-white border border-[#D8D4C8] rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between gap-2 border-b border-[#EAE7DE] pb-3">
+              <h3 class="text-base font-extrabold text-slate-900">Tạo bộ đề mới (Quyền Admin)</h3>
+              <button
+                id="btn-close-create-exam"
+                type="button"
+                class="text-xs font-semibold text-slate-500 hover:text-slate-900"
+              >
+                Đóng ✕
+              </button>
+            </div>
+
+            <div class="inline-flex rounded-xl bg-[#F3F1EA] border border-[#E5E2D9] p-1">
+              <button
+                id="admin-tab-upload-file"
+                type="button"
+                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition-colors"
+              >
+                Tải file (.pdf / .docx / .txt)
+              </button>
+              <button
+                id="admin-tab-upload-text"
+                type="button"
+                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+              >
+                Dán văn bản / Markdown
+              </button>
+            </div>
+
+            <form id="admin-upload-form" class="space-y-3.5">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label for="admin-upload-title" class="block text-xs font-semibold text-slate-700 mb-1">Tên bộ đề (tùy chọn)</label>
+                  <input
+                    id="admin-upload-title"
+                    type="text"
+                    maxlength="255"
+                    placeholder="Tự nhận diện nếu để trống"
+                    class="w-full px-3 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label for="admin-upload-subject" class="block text-xs font-semibold text-slate-700 mb-1">Môn học</label>
+                  <input
+                    id="admin-upload-subject"
+                    type="text"
+                    maxlength="255"
+                    placeholder="Ví dụ: Lập trình Web"
+                    class="w-full px-3 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label for="admin-upload-tags" class="block text-xs font-semibold text-slate-700 mb-1">Tags</label>
+                  <input
+                    id="admin-upload-tags"
+                    type="text"
+                    maxlength="500"
+                    placeholder="Ví dụ: Giữa kỳ, Chương 1"
+                    class="w-full px-3 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div id="admin-panel-file">
+                <label
+                  for="admin-file-input"
+                  class="flex flex-col items-center justify-center w-full rounded-xl border-2 border-dashed border-[#CFCBBE] bg-[#FAF9F5] hover:border-blue-500 px-4 py-6 cursor-pointer transition-colors text-center"
+                >
+                  <span class="text-xs sm:text-sm font-bold text-slate-800">Chọn file .pdf, .docx hoặc .txt (tối đa 2MB)</span>
+                  <span id="admin-selected-file" class="hidden mt-2 px-3 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-semibold border border-blue-200"></span>
+                  <input id="admin-file-input" type="file" accept=".pdf,.docx,.txt" class="hidden" />
+                </label>
+              </div>
+
+              <div id="admin-panel-text" class="hidden">
+                <label for="admin-raw-text" class="block text-xs font-semibold text-slate-700 mb-1">Nội dung câu hỏi</label>
+                <textarea
+                  id="admin-raw-text"
+                  rows="6"
+                  placeholder="Câu 1. Nội dung?&#10;*A. Đúng&#10;B. Sai"
+                  class="w-full px-3 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm font-code focus:outline-none focus:ring-2 focus:ring-blue-600"
+                ></textarea>
+              </div>
+
+              <div id="admin-upload-feedback" class="hidden rounded-xl p-3 text-xs sm:text-sm"></div>
+
+              <div class="flex justify-end">
+                <button
+                  id="btn-admin-upload-submit"
+                  type="submit"
+                  class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  Bóc tách &amp; Lưu bộ đề
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Exams Table -->
+          <div class="bg-white border border-[#E5E2D9] rounded-2xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-[#EAE7DE] bg-[#FAF9F5] text-xs font-bold text-slate-600">
+                    <th class="py-3 px-4">Bộ đề</th>
+                    <th class="py-3 px-3">Môn / Tags</th>
+                    <th class="py-3 px-3 text-center">Số câu</th>
+                    <th class="py-3 px-3">Người tạo</th>
+                    <th class="py-3 px-3 text-center">Lượt nộp</th>
+                    <th class="py-3 px-3">Ngày tạo</th>
+                    <th class="py-3 px-4 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-exams-tbody" class="divide-y divide-[#EFECE2] text-xs sm:text-sm"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exam & Questions Deep Editor Subview -->
+        <div id="admin-exam-editor-view" class="hidden space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <button
+              id="btn-editor-back"
+              type="button"
+              class="text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+            >
+              ← Quay lại danh sách bộ đề
+            </button>
+            <div class="flex items-center gap-2">
+              <button
+                id="btn-editor-share"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs font-semibold transition-colors"
+              >
+                Copy link chia sẻ
+              </button>
+              <button
+                id="btn-editor-delete-exam"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+              >
+                Xóa bộ đề này
+              </button>
+            </div>
+          </div>
+
+          <form id="admin-edit-exam-form" class="bg-white border border-[#E5E2D9] rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between gap-2 border-b border-[#EAE7DE] pb-3">
+              <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Thông tin bộ đề</h3>
+              <span id="editor-question-count" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"></span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div class="sm:col-span-2">
+                <label for="editor-title" class="block text-xs font-semibold text-slate-700 mb-1">Tên bộ đề</label>
+                <input
+                  id="editor-title"
+                  type="text"
+                  required
+                  maxlength="255"
+                  class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label for="editor-subject" class="block text-xs font-semibold text-slate-700 mb-1">Môn học</label>
+                <input
+                  id="editor-subject"
+                  type="text"
+                  maxlength="255"
+                  class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label for="editor-tags" class="block text-xs font-semibold text-slate-700 mb-1">Tags (cách bởi dấu phẩy)</label>
+                <input
+                  id="editor-tags"
+                  type="text"
+                  maxlength="500"
+                  class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div class="sm:col-span-2">
+                <label for="editor-desc" class="block text-xs font-semibold text-slate-700 mb-1">Mô tả</label>
+                <textarea
+                  id="editor-desc"
+                  rows="2"
+                  class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                ></textarea>
+              </div>
+            </div>
+
+            <div id="editor-meta-status" class="hidden rounded-xl p-2.5 text-xs"></div>
+
+            <div class="flex justify-end">
+              <button
+                id="btn-editor-save-meta"
+                type="submit"
+                class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-xs sm:text-sm font-semibold transition-colors"
+              >
+                Lưu thông tin đề
+              </button>
+            </div>
+          </form>
+
+          <div class="space-y-3">
+            <h3 class="text-base font-extrabold text-slate-900">Chỉnh sửa câu hỏi, đáp án &amp; giải thích</h3>
+            <div id="editor-questions-container" class="space-y-4"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB PANEL 3: USERS MANAGEMENT ==================== -->
+      <section id="panel-users" class="hidden space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex-1 max-w-md">
+            <label for="admin-user-search" class="sr-only">Tìm kiếm tài khoản</label>
+            <input
+              id="admin-user-search"
+              type="search"
+              placeholder="Tìm theo tên hoặc địa chỉ email..."
+              class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+          <button
+            id="btn-reload-users"
+            type="button"
+            class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs sm:text-sm font-semibold self-start sm:self-auto transition-colors"
+          >
+            Tải lại danh sách
+          </button>
+        </div>
+
+        <div class="bg-white border border-[#E5E2D9] rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[#EAE7DE] bg-[#FAF9F5] text-xs font-bold text-slate-600">
+                  <th class="py-3 px-4">Người dùng</th>
+                  <th class="py-3 px-3">Đăng nhập</th>
+                  <th class="py-3 px-3 text-center">Đề đã tạo</th>
+                  <th class="py-3 px-3 text-center">Lượt làm bài</th>
+                  <th class="py-3 px-3">Ngày đăng ký</th>
+                  <th class="py-3 px-4 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="admin-users-tbody" class="divide-y divide-[#EFECE2] text-xs sm:text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB PANEL 4: RECENT ATTEMPTS ==================== -->
+      <section id="panel-attempts" class="hidden space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">20 lượt nộp bài gần nhất</h3>
+            <p class="text-xs text-slate-600">Bao gồm cả sinh viên đã đăng nhập và khách làm bài tự do</p>
+          </div>
+          <button
+            id="btn-reload-attempts"
+            type="button"
+            class="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors"
+          >
+            Tải lại
+          </button>
+        </div>
+
+        <div class="bg-white border border-[#E5E2D9] rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[#EAE7DE] bg-[#FAF9F5] text-xs font-bold text-slate-600">
+                  <th class="py-3 px-4">Mã</th>
+                  <th class="py-3 px-3">Bộ đề</th>
+                  <th class="py-3 px-3">Người làm</th>
+                  <th class="py-3 px-3 text-center">Điểm số</th>
+                  <th class="py-3 px-3 text-center">Số câu đúng</th>
+                  <th class="py-3 px-3">Thời gian làm</th>
+                  <th class="py-3 px-4 text-right">Thời điểm nộp</th>
+                </tr>
+              </thead>
+              <tbody id="admin-attempts-tbody" class="divide-y divide-[#EFECE2] text-xs sm:text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-[#E5E2D9] bg-white py-4 mt-8">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between text-xs text-slate-500">
+        <span>QuizPrep Admin Workspace</span>
+        <a href="/" class="font-semibold text-blue-600 hover:text-blue-800">Mở trang người dùng →</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div
+    id="admin-confirm-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="admin-confirm-title"
+    class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+  >
+    <div class="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-[#E5E2D9] space-y-4">
+      <h3 id="admin-confirm-title" class="text-lg font-extrabold text-slate-900">Xác nhận thao tác</h3>
+      <p id="admin-confirm-body" class="text-sm text-slate-600 leading-relaxed"></p>
+      <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
+        <button
+          id="btn-confirm-cancel"
+          type="button"
+          class="px-4 py-2 rounded-xl border border-[#D8D4C8] bg-white hover:bg-[#FAF9F5] text-slate-700 text-sm font-medium transition-colors"
+        >
+          Hủy bỏ
+        </button>
+        <button
+          id="btn-confirm-ok"
+          type="button"
+          class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors"
+        >
+          Xác nhận xóa
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Banner -->
+  <div
+    id="admin-toast"
+    class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-semibold shadow-lg transition-opacity"
+  ></div>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

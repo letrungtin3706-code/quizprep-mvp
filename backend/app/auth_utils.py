@@ -44,8 +44,9 @@ def get_google_client_id() -> str:
 
 
 def get_admin_key() -> str:
-    """Return configured ADMIN_KEY from environment (defaults to 'quizprep-admin')."""
-    return os.getenv("ADMIN_KEY", "").strip() or "quizprep-admin"
+    """Return configured ADMIN_SECRET / ADMIN_KEY from environment (defaults to 'tindeptrai')."""
+    secret = os.getenv("ADMIN_SECRET", "").strip() or os.getenv("ADMIN_KEY", "").strip()
+    return secret or "tindeptrai"
 
 
 def is_valid_admin_key(candidate: Optional[str]) -> bool:
@@ -276,19 +277,40 @@ def get_current_user(
     return user
 
 
+class AdminActor:
+    """Sentinel representing an authenticated super-admin via X-Admin-Key."""
+
+    is_admin: bool = True
+
+
+ADMIN_ACTOR = AdminActor()
+
+
+def require_admin_key(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> AdminActor:
+    """Strictly require a valid X-Admin-Key header matching ADMIN_SECRET (403 otherwise)."""
+    if not is_valid_admin_key(x_admin_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Mã quản trị không hợp lệ hoặc không có quyền truy cập.",
+        )
+    return ADMIN_ACTOR
+
+
 def require_admin_or_user(
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
     db: Session = Depends(get_db),
-) -> Optional[User]:
-    """Allow either a valid X-Admin-Key header (Admin Mode without login) or a valid Bearer JWT."""
+):
+    """Allow either a valid X-Admin-Key header (AdminActor) or a valid Bearer JWT (User)."""
     if is_valid_admin_key(x_admin_key):
-        return None
+        return ADMIN_ACTOR
     user = _resolve_user_from_credentials(credentials, db)
     if user is not None:
         return user
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Vui lòng đăng nhập hoặc bật Chế độ Admin để thực hiện thao tác này.",
+        detail="Vui lòng đăng nhập hoặc sử dụng quyền Admin để thực hiện thao tác này.",
         headers={"WWW-Authenticate": "Bearer"},
     )

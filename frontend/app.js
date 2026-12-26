@@ -17,7 +17,7 @@
 
   const DRAFT_STORAGE_KEY = "quizprep_active_session_v1";
   const AUTH_TOKEN_KEY = "quizprep_auth_token_v1";
-  const ADMIN_KEY_STORAGE = "quizprep_admin_key_v1";
+  const ANALYTICS_SESSION_KEY = "quizprep_analytics_sid_v1";
   const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2MB
 
   // ==================== STATE ====================
@@ -27,7 +27,10 @@
     selectedSubject: "",
     selectedTag: "",
     currentUser: null,
-    isAdmin: false,
+    analyticsTimer: null,
+    lastPingAt: 0,
+    heroDemoIndex: 0,
+    heroDemoPicked: null,
     googleClientId: "",
     googleInitialized: false,
     pendingOtpEmail: "",
@@ -270,33 +273,12 @@
     }
   }
 
-  function getAdminKey() {
-    try {
-      return localStorage.getItem(ADMIN_KEY_STORAGE) || "";
-    } catch (_) {
-      return "";
-    }
-  }
-
-  function setAdminKey(key) {
-    try {
-      if (key) localStorage.setItem(ADMIN_KEY_STORAGE, key);
-      else localStorage.removeItem(ADMIN_KEY_STORAGE);
-    } catch (_) {
-      // Ignore storage errors
-    }
-  }
-
   async function apiFetch(path, options = {}) {
     const url = `${API_BASE}${path}`;
     const headers = new Headers(options.headers || {});
     const token = getAuthToken();
     if (token && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`);
-    }
-    const adminKey = getAdminKey();
-    if (adminKey && !headers.has("X-Admin-Key")) {
-      headers.set("X-Admin-Key", adminKey);
     }
     const response = await fetch(url, { ...options, headers });
     let data = null;
@@ -446,24 +428,29 @@
       grid.appendChild(
         el(
           "div",
-          "col-span-full bg-white border border-slate-200 rounded-xl p-6 text-center text-sm text-slate-500",
+          "col-span-full studio-card rounded-2xl p-7 text-center text-sm text-slate-600",
           state.exams.length === 0
-            ? "Chưa có bộ đề nào trong hệ thống. Hãy tải lên đề cương bên dưới."
+            ? "Chưa có bộ đề nào trong thư viện. Hãy tải lên file đề cương bên dưới."
             : "Không tìm thấy bộ đề nào khớp với bộ lọc hiện tại."
         )
       );
       return;
     }
 
-    const isLoggedIn = Boolean(state.currentUser || state.isAdmin);
-
     exams.forEach((exam) => {
-      const card = el(
-        "article",
-        "bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-blue-300 hover:shadow transition flex flex-col justify-between gap-4"
+      const isOwner = Boolean(
+        state.currentUser &&
+          exam.owner_id !== null &&
+          exam.owner_id !== undefined &&
+          Number(exam.owner_id) === Number(state.currentUser.id)
       );
 
-      const top = el("div", "space-y-2");
+      const card = el(
+        "article",
+        "studio-card rounded-2xl p-5 hover:border-blue-400 transition-colors flex flex-col justify-between gap-4"
+      );
+
+      const top = el("div", "space-y-2.5");
       const badgeRow = el("div", "flex items-center flex-wrap gap-1.5");
       badgeRow.appendChild(
         el(
@@ -476,18 +463,18 @@
         badgeRow.appendChild(
           el(
             "span",
-            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200",
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0]",
             exam.subject
           )
         );
       }
       top.appendChild(badgeRow);
-      top.appendChild(el("h3", "text-base font-bold text-slate-900 leading-snug break-anywhere", exam.title));
+      top.appendChild(el("h3", "text-base font-extrabold text-slate-900 leading-snug break-anywhere", exam.title));
       top.appendChild(
         el(
           "p",
           "text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-3 break-anywhere",
-          exam.description || "Bộ đề trắc nghiệm tự động bóc tách từ đề cương."
+          exam.description || "Bộ đề trắc nghiệm tự động bóc tách từ file đề cương."
         )
       );
 
@@ -498,7 +485,7 @@
           tagsWrap.appendChild(
             el(
               "span",
-              "inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600",
+              "inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#FAF9F5] border border-[#E5E2D9] text-slate-600",
               `#${tagText}`
             )
           );
@@ -506,11 +493,11 @@
         top.appendChild(tagsWrap);
       }
 
-      const actions = el("div", "space-y-2");
+      const actions = el("div", "space-y-2 pt-1");
       const startBtn = el(
         "button",
-        "w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-blue-600 text-white text-sm font-semibold transition",
-        "Cấu hình & Làm bài"
+        "w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition-colors",
+        "Cấu hình & Làm bài →"
       );
       startBtn.type = "button";
       startBtn.addEventListener("click", () => openExamConfig(exam));
@@ -518,18 +505,18 @@
 
       const subActions = el(
         "div",
-        isLoggedIn ? "grid grid-cols-3 gap-2" : "flex"
+        isOwner ? "grid grid-cols-3 gap-2" : "flex"
       );
       const shareBtn = el(
         "button",
-        "w-full py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors",
-        "Chia sẻ"
+        "w-full py-2 px-2.5 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 text-xs font-semibold border border-[#DFDBD0] transition-colors",
+        "Chia sẻ link"
       );
       shareBtn.type = "button";
       shareBtn.addEventListener("click", () => copyShareLink(exam.id));
       subActions.appendChild(shareBtn);
 
-      if (isLoggedIn) {
+      if (isOwner) {
         const editBtn = el(
           "button",
           "w-full py-2 px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors",
@@ -718,11 +705,11 @@
     state.studyStyle = style;
     const isPractice = style === "practice";
     $("study-style-practice").className = isPractice
-      ? "p-4 rounded-xl border-2 border-blue-600 bg-blue-50/60 text-left space-y-1 transition"
-      : "p-4 rounded-xl border-2 border-slate-200 bg-white hover:border-slate-300 text-left space-y-1 transition";
+      ? "p-4 rounded-2xl border-2 border-blue-600 bg-blue-50/60 text-left space-y-1 transition-colors"
+      : "p-4 rounded-2xl border-2 border-[#E5E2D9] bg-white hover:border-[#CFCBBE] text-left space-y-1 transition-colors";
     $("study-style-flashcard").className = !isPractice
-      ? "p-4 rounded-xl border-2 border-indigo-600 bg-indigo-50/60 text-left space-y-1 transition"
-      : "p-4 rounded-xl border-2 border-slate-200 bg-white hover:border-slate-300 text-left space-y-1 transition";
+      ? "p-4 rounded-2xl border-2 border-emerald-600 bg-emerald-50/60 text-left space-y-1 transition-colors"
+      : "p-4 rounded-2xl border-2 border-[#E5E2D9] bg-white hover:border-[#CFCBBE] text-left space-y-1 transition-colors";
   }
 
   function renderStudyLimitChips(totalQuestions) {
@@ -1037,14 +1024,19 @@
         const navBtn = $(btnId);
         if (!navBtn) return;
         navBtn.className = isAnswered
-          ? "w-9 h-9 shrink-0 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition"
-          : "w-9 h-9 shrink-0 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:border-blue-400 transition";
+          ? "w-9 h-9 shrink-0 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+          : "w-9 h-9 shrink-0 rounded-xl text-xs font-semibold bg-[#FAF9F5] text-slate-700 border border-[#D8D4C8] hover:border-blue-500 transition-colors";
         navBtn.setAttribute("aria-label", `Câu ${idx + 1}`);
       });
     });
 
-    $("exam-progress-text").textContent = `Đã trả lời ${answeredCount} / ${questions.length} câu`;
+    $("exam-progress-text").textContent = `Đã chọn ${answeredCount} / ${questions.length} câu`;
     $("sidebar-answered-pill").textContent = `${answeredCount}/${questions.length}`;
+    const bar = $("exam-progress-bar");
+    if (bar) {
+      const ratio = questions.length > 0 ? answeredCount / questions.length : 0;
+      bar.style.transform = `scaleX(${ratio})`;
+    }
   }
 
   function renderExamQuestions() {
@@ -1083,7 +1075,7 @@
       navMobile.appendChild(mBtn);
 
       // Question card
-      const card = el("article", "bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4");
+      const card = el("article", "studio-card rounded-2xl p-4 sm:p-6 space-y-4");
       card.id = `q-card-${q.id}`;
 
       const header = el("div", "flex items-center justify-between gap-2 flex-wrap");
@@ -1098,8 +1090,8 @@
         el(
           "span",
           isMultiple
-            ? "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200"
-            : "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600",
+            ? "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+            : "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F3F1EA] text-slate-600 border border-[#E2DFD5]",
           isMultiple ? "Chọn nhiều đáp án" : "Chọn 1 đáp án"
         )
       );
@@ -1383,7 +1375,7 @@
         leftMeta.appendChild(
           el(
             "span",
-            "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700",
+            "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200",
             "Nhiều đáp án"
           )
         );
@@ -1604,8 +1596,8 @@
 
     $("practice-progress-label").textContent = `Câu ${ps.currentIndex + 1} / ${total}`;
     $("practice-score-label").textContent = `Đúng: ${ps.correctCount}`;
-    const pct = Math.round(((ps.currentIndex + (ps.checkedResult ? 1 : 0)) / total) * 100);
-    $("practice-progress-bar").style.width = `${pct}%`;
+    const ratio = total > 0 ? (ps.currentIndex + (ps.checkedResult ? 1 : 0)) / total : 0;
+    $("practice-progress-bar").style.transform = `scaleX(${ratio})`;
 
     $("practice-q-badge").textContent = `Câu ${ps.currentIndex + 1} (Gốc #${q.order_index})`;
     $("practice-q-type").textContent = isMultiple ? "Chọn nhiều đáp án" : "Chọn 1 đáp án";
@@ -1766,7 +1758,7 @@
       const pct = total > 0 ? Math.round((ps.correctCount / total) * 100) : 0;
       $("practice-summary-score").textContent = `${ps.correctCount} / ${total} câu đúng`;
       $("practice-summary-sub").textContent = `Tỷ lệ chính xác: ${pct}% trong lượt luyện tập vừa rồi.`;
-      $("practice-progress-bar").style.width = "100%";
+      $("practice-progress-bar").style.transform = "scaleX(1)";
       return;
     }
     ps.currentIndex += 1;
@@ -1803,7 +1795,7 @@
     $("flashcard-progress-label").textContent = `Thẻ ${fc.currentIndex + 1} / ${total}`;
     $("flashcard-known-label").textContent = `Đã nhớ: ${fc.knownCount}`;
     $("flashcard-unknown-label").textContent = `Chưa nhớ: ${fc.unknownCards.length}`;
-    $("flashcard-progress-bar").style.width = `${Math.round((fc.currentIndex / total) * 100)}%`;
+    $("flashcard-progress-bar").style.transform = `scaleX(${total > 0 ? fc.currentIndex / total : 0})`;
 
     $("flashcard-inner").classList.toggle("is-flipped", fc.isFlipped);
 
@@ -1876,7 +1868,7 @@
     if (fc.currentIndex + 1 >= fc.cards.length) {
       $("flashcard-stage").classList.add("hidden");
       $("flashcard-summary").classList.remove("hidden");
-      $("flashcard-progress-bar").style.width = "100%";
+      $("flashcard-progress-bar").style.transform = "scaleX(1)";
       $("flashcard-known-label").textContent = `Đã nhớ: ${fc.knownCount}`;
       $("flashcard-unknown-label").textContent = `Chưa nhớ: ${fc.unknownCards.length}`;
 
@@ -2486,101 +2478,162 @@
     }
   }
 
-  // ==================== ADMIN MODE (NO-LOGIN MANAGE) ====================
-  function updateAdminModeUI() {
-    const btn = $("btn-admin-mode");
-    if (!btn) return;
-    if (state.isAdmin) {
-      btn.textContent = "Admin ✓ (Thoát)";
-      btn.className =
-        "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors";
+  // ==================== HERO INTERACTIVE MINI-EXAM STUDIO ====================
+  const HERO_DEMO_ITEMS = [
+    {
+      subject: "Lập trình Web · Câu mẫu",
+      question: "Giao thức nào truyền tải siêu văn bản bảo mật mặc định qua cổng 443?",
+      options: [
+        { key: "A", text: "HTTP (HyperText Transfer Protocol)" },
+        { key: "B", text: "HTTPS (HTTP over TLS/SSL)" },
+        { key: "C", text: "FTP (File Transfer Protocol)" },
+      ],
+      correct: "B",
+      note: "Chính xác! HTTPS mã hóa dữ liệu bằng TLS/SSL trên cổng 443 · Đã nhận diện từ chữ đỏ trong PDF.",
+    },
+    {
+      subject: "CNXH Khoa học · Câu mẫu",
+      question: "Đặc trưng cơ bản về phương diện kinh tế của chủ nghĩa xã hội là gì?",
+      options: [
+        { key: "A", text: "Nền kinh tế phát triển cao dựa trên lực lượng sản xuất hiện đại và công hữu TLSX chủ yếu" },
+        { key: "B", text: "Phân phối hoàn toàn bình quân không phụ thuộc lao động" },
+        { key: "C", text: "Sở hữu tư nhân chiếm vị trí thống trị tuyệt đối" },
+      ],
+      correct: "A",
+      note: "Chính xác! Parser tự ưu tiên chữ màu đỏ của đáp án A dù các câu khác có bôi vàng ghi chú.",
+    },
+    {
+      subject: "Cơ sở dữ liệu · Câu mẫu",
+      question: "Mệnh đề SQL nào dùng để lọc kết quả sau khi đã gom nhóm bằng GROUP BY?",
+      options: [
+        { key: "A", text: "WHERE" },
+        { key: "B", text: "ORDER BY" },
+        { key: "C", text: "HAVING" },
+      ],
+      correct: "C",
+      note: "Chuẩn xác! HAVING lọc trên nhóm tổng hợp, còn WHERE lọc từng dòng trước khi gom nhóm.",
+    },
+  ];
+
+  function renderHeroDemoCard() {
+    const subjEl = $("hero-demo-subject");
+    const qEl = $("hero-demo-question");
+    const optsEl = $("hero-demo-options");
+    const fbEl = $("hero-demo-feedback");
+    if (!subjEl || !qEl || !optsEl || !fbEl) return;
+
+    const item = HERO_DEMO_ITEMS[state.heroDemoIndex % HERO_DEMO_ITEMS.length];
+    subjEl.textContent = item.subject;
+    qEl.textContent = item.question;
+    clearChildren(optsEl);
+
+    item.options.forEach((opt) => {
+      const isPicked = state.heroDemoPicked === opt.key;
+      const isCorrect = opt.key === item.correct;
+      let cls =
+        "w-full flex items-start gap-2.5 p-3 rounded-xl border text-left text-xs sm:text-sm transition-colors ";
+      if (state.heroDemoPicked) {
+        if (isCorrect) {
+          cls += "bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold";
+        } else if (isPicked) {
+          cls += "bg-rose-50 border-rose-400 text-rose-900";
+        } else {
+          cls += "bg-[#FAF9F5] border-[#E5E2D9] text-slate-500";
+        }
+      } else {
+        cls += "bg-white border-[#E5E2D9] hover:border-blue-500 hover:bg-[#FAF9F5] text-slate-800";
+      }
+
+      const btn = el("button", cls);
+      btn.type = "button";
+      btn.appendChild(el("span", "font-bold shrink-0", `${opt.key}.`));
+      btn.appendChild(el("span", "leading-snug", opt.text));
+      btn.addEventListener("click", () => {
+        state.heroDemoPicked = opt.key;
+        renderHeroDemoCard();
+      });
+      optsEl.appendChild(btn);
+    });
+
+    if (!state.heroDemoPicked) {
+      fbEl.className =
+        "rounded-xl px-3.5 py-2.5 text-xs font-medium bg-[#FAF9F5] border border-[#E5E2D9] text-slate-600 leading-relaxed";
+      fbEl.textContent =
+        "Chạm vào một phương án bất kỳ phía trên để xem cách QuizPrep chấm và giải thích tức thì.";
+    } else if (state.heroDemoPicked === item.correct) {
+      fbEl.className =
+        "rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-900 leading-relaxed";
+      fbEl.textContent = item.note;
     } else {
-      btn.textContent = "Admin";
-      btn.className =
-        "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors";
+      fbEl.className =
+        "rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-rose-50 border border-rose-200 text-rose-900 leading-relaxed";
+      fbEl.textContent = `Chưa đúng — đáp án chuẩn là ${item.correct}. ${item.note}`;
     }
   }
 
-  function openAdminModal() {
-    $("admin-modal-error").classList.add("hidden");
-    $("admin-key-input").value = "";
-    $("admin-modal").classList.remove("hidden");
-    setTimeout(() => $("admin-key-input").focus(), 30);
-  }
-
-  function closeAdminModal() {
-    $("admin-modal").classList.add("hidden");
-  }
-
-  function handleAdminButtonClick() {
-    if (state.isAdmin) {
-      setAdminKey("");
-      state.isAdmin = false;
-      updateAdminModeUI();
-      renderExamsGrid(getFilteredExams());
-      showToast("Đã tắt Chế độ Admin.");
-      return;
-    }
-    openAdminModal();
-  }
-
-  async function handleAdminFormSubmit(event) {
-    event.preventDefault();
-    const key = $("admin-key-input").value.trim();
-    const errBox = $("admin-modal-error");
-    const submitBtn = $("admin-modal-submit");
-    errBox.classList.add("hidden");
-    if (!key) return;
-
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Đang kiểm tra...";
+  // ==================== REALTIME ANALYTICS HEARTBEAT ====================
+  function getOrCreateAnalyticsSessionId() {
     try {
-      await apiFetch("/api/auth/admin-verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ admin_key: key }),
-      });
-      setAdminKey(key);
-      state.isAdmin = true;
-      closeAdminModal();
-      updateAdminModeUI();
-      renderExamsGrid(getFilteredExams());
-      showToast("Đã bật Chế độ Admin — bạn có thể Sửa/Xóa đề ngay!");
-    } catch (err) {
-      errBox.textContent = err.message || "Mã Admin không chính xác.";
-      errBox.classList.remove("hidden");
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Xác nhận";
-    }
-  }
-
-  async function restoreAdminSession() {
-    const saved = getAdminKey();
-    if (!saved) {
-      state.isAdmin = false;
-      updateAdminModeUI();
-      return;
-    }
-    try {
-      await apiFetch("/api/auth/admin-verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ admin_key: saved }),
-      });
-      state.isAdmin = true;
+      const existing = sessionStorage.getItem(ANALYTICS_SESSION_KEY);
+      if (existing && existing.trim()) return existing.trim();
+      let generated = "";
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        generated = window.crypto.randomUUID();
+      } else {
+        generated = `qp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
+      }
+      sessionStorage.setItem(ANALYTICS_SESSION_KEY, generated);
+      return generated;
     } catch (_) {
-      setAdminKey("");
-      state.isAdmin = false;
+      return `qp-mem-${Date.now().toString(36)}`;
     }
-    updateAdminModeUI();
-    renderExamsGrid(getFilteredExams());
   }
 
-  // ==================== MANAGE / EDIT EXAM VIEW (v1.3) ====================
+  async function sendAnalyticsPing() {
+    if (document.hidden) return;
+    const sessionId = getOrCreateAnalyticsSessionId();
+    state.lastPingAt = Date.now();
+    try {
+      await fetch(`${API_BASE}/api/analytics/ping`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+    } catch (_) {
+      // Silent fail — never interrupt user exam experience
+    }
+  }
+
+  function initAnalyticsHeartbeat() {
+    sendAnalyticsPing();
+    if (state.analyticsTimer) clearInterval(state.analyticsTimer);
+    state.analyticsTimer = setInterval(() => {
+      if (!document.hidden) {
+        sendAnalyticsPing();
+      }
+    }, 30000);
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && Date.now() - state.lastPingAt >= 15000) {
+        sendAnalyticsPing();
+      }
+    });
+  }
+
+  // ==================== MANAGE / EDIT EXAM VIEW (v1.3 — OWNER ONLY ON USER PAGE) ====================
   async function openManageExam(examId) {
-    if (!state.currentUser && !state.isAdmin) {
-      openAdminModal();
+    if (!state.currentUser) {
+      openAuthModal("login");
+      return;
+    }
+    const summary = state.exams.find((e) => e.id === examId);
+    if (
+      summary &&
+      (summary.owner_id === null ||
+        summary.owner_id === undefined ||
+        Number(summary.owner_id) !== Number(state.currentUser.id))
+    ) {
+      showToast("Bạn chỉ có thể sửa các bộ đề do tài khoản của bạn tạo.");
       return;
     }
     stopTimer();
@@ -3075,21 +3128,34 @@
     $("manage-exam-form").addEventListener("submit", handleManageSaveExam);
     $("btn-manage-delete-exam").addEventListener("click", handleManageDeleteExam);
 
-    // Admin Mode (no-login manage)
-    $("btn-admin-mode").addEventListener("click", handleAdminButtonClick);
-    $("admin-modal-close").addEventListener("click", closeAdminModal);
-    $("admin-modal-cancel").addEventListener("click", closeAdminModal);
-    $("admin-modal-form").addEventListener("submit", handleAdminFormSubmit);
-    $("admin-modal").addEventListener("click", (e) => {
-      if (e.target === $("admin-modal")) closeAdminModal();
-    });
+    // Hero quick actions & interactive sample sheet
+    if ($("btn-hero-explore")) {
+      $("btn-hero-explore").addEventListener("click", () => {
+        const target = $("section-exams");
+        if (target) target.scrollIntoView({ behavior: "smooth" });
+      });
+    }
+    if ($("btn-hero-upload")) {
+      $("btn-hero-upload").addEventListener("click", () => {
+        const target = $("section-upload");
+        if (target) target.scrollIntoView({ behavior: "smooth" });
+      });
+    }
+    if ($("btn-hero-next-demo")) {
+      $("btn-hero-next-demo").addEventListener("click", () => {
+        state.heroDemoIndex = (state.heroDemoIndex + 1) % HERO_DEMO_ITEMS.length;
+        state.heroDemoPicked = null;
+        renderHeroDemoCard();
+      });
+    }
   }
 
   async function init() {
     bindEvents();
+    renderHeroDemoCard();
+    initAnalyticsHeartbeat();
     loadAuthConfig();
     loadCurrentUser();
-    restoreAdminSession();
 
     const examsPromise = loadExams();
 

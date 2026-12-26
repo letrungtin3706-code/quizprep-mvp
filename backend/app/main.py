@@ -3,11 +3,13 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
+from app.routers.analytics import router as analytics_router
 from app.routers.auth import router as auth_router
 from app.routers.exams import router as exams_router
 from app.routers.history import router as history_router
@@ -55,6 +57,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(analytics_router)
 app.include_router(auth_router)
 app.include_router(history_router)
 app.include_router(exams_router)
@@ -64,6 +67,16 @@ app.include_router(exams_router)
 def health_check():
     """Simple health-check endpoint."""
     return {"status": "ok", "service": "QuizPrep MVP API"}
+
+
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin/", include_in_schema=False)
+def serve_admin_workspace():
+    """Serve the standalone Admin Workspace page at /admin."""
+    admin_html = FRONTEND_DIR / "admin.html"
+    if not admin_html.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy trang quản trị.")
+    return FileResponse(str(admin_html), media_type="text/html")
 
 
 if FRONTEND_DIR.exists():
