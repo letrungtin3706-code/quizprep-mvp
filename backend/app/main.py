@@ -13,6 +13,7 @@ from app.routers.analytics import router as analytics_router
 from app.routers.auth import router as auth_router
 from app.routers.exams import router as exams_router
 from app.routers.history import router as history_router
+from app.routers.reports import router as reports_router
 from app.seed import seed_initial_data
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -60,6 +61,7 @@ app.add_middleware(
 app.include_router(analytics_router)
 app.include_router(auth_router)
 app.include_router(history_router)
+app.include_router(reports_router)
 app.include_router(exams_router)
 
 
