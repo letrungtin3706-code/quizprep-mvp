@@ -86,6 +86,11 @@ class Exam(Base):
         back_populates="exam",
         cascade="all, delete-orphan",
     )
+    reports = relationship(
+        "QuestionReport",
+        back_populates="exam",
+        cascade="all, delete-orphan",
+    )
 
 
 class Question(Base):
@@ -103,6 +108,31 @@ class Question(Base):
     explanation = Column(Text, nullable=True)
 
     exam = relationship("Exam", back_populates="questions")
+    reports = relationship(
+        "QuestionReport",
+        back_populates="question",
+        cascade="all, delete-orphan",
+    )
+
+
+class QuestionReport(Base):
+    """Crowdsourced QA report submitted by users/guests for an exam question."""
+
+    __tablename__ = "question_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    question_id = Column(Integer, ForeignKey("questions.id", ondelete="CASCADE"), nullable=False, index=True)
+    reporter_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    reporter_name = Column(String(255), nullable=True)
+    suggested_answers_json = Column(JSON, nullable=True)
+    reason = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    exam = relationship("Exam", back_populates="reports")
+    question = relationship("Question", back_populates="reports")
+    reporter_user = relationship("User")
 
 
 class Attempt(Base):

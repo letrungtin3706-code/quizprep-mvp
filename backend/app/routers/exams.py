@@ -3,7 +3,7 @@ import random
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -14,6 +14,11 @@ from app.auth_utils import (
     require_admin_or_user,
 )
 from app.database import get_db
+from app.exporter import (
+    export_exam_to_docx_bytes,
+    export_exam_to_pdf_bytes,
+    make_safe_export_filename,
+)
 from app.models import Attempt, Exam, Question, User
 from app.parser import (
     ParsedExam,
@@ -38,9 +43,12 @@ from app.schemas import (
     ExamUploadResponse,
     FromPreviewExamRequest,
     MessageResponse,
+    MixExamRequest,
+    MixExamResponse,
     ParsePreviewPart,
     ParsePreviewResponse,
     PreviewQuestionItem,
+    QuestionPublic,
     QuestionResultDetail,
     QuestionUpdateRequest,
     StudyQuestionItem,
@@ -918,3 +926,187 @@ def delete_question(
         "exam_id": exam_id,
         "total_questions": remaining,
     }
+
+
+def _normalize_question_dedup_key(content: str) -> str:
+    return " ".join((content or "").strip().lower().split())
+
+
+@router.post("/exams/mix", response_model=MixExamResponse, status_code=status.HTTP_201_CREATED)
+def mix_exams(
+    payload: MixExamRequest,
+    actor: object = Depends(get_optional_actor),
+    db: Session = Depends(get_db),
+):
+    """Mix random questions across multiple source exams with visibility check & optional deduplication."""
+    visibility = _normalize_visibility(payload.visibility, actor)
+    owner_id = actor.id if isinstance(actor, User) else None
+
+    selected_questions: list[Question] = []
+    seen_content_keys: set[str] = set()
+    deduplicated_count = 0
+    source_titles: list[str] = []
+
+    for src in payload.sources:
+        src_exam = (
+            db.query(Exam)
+            .options(joinedload(Exam.questions))
+            .filter(Exam.id == src.exam_id)
+            .first()
+        )
+        if src_exam is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Không tìm thấy bộ đề nguồn ID #{src.exam_id}.",
+            )
+        _assert_can_view_exam(src_exam, actor)
+        source_titles.append(src_exam.title)
+
+        pool = list(src_exam.questions or [])
+        random.shuffle(pool)
+
+        taken = 0
+        for q in pool:
+            if taken >= src.count:
+                break
+            if payload.deduplicate:
+                key = _normalize_question_dedup_key(q.content)
+                if key in seen_content_keys:
+                    deduplicated_count += 1
+                    continue
+                seen_content_keys.add(key)
+            selected_questions.append(q)
+            taken += 1
+
+    if not selected_questions:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không lấy được câu hỏi nào từ các bộ đề nguồn đã chọn.",
+        )
+
+    random.shuffle(selected_questions)
+
+    if not payload.save_as_exam:
+        public_qs = [
+            QuestionPublic(
+                id=q.id,
+                order_index=idx,
+                content=q.content,
+                options_json=dict(q.options_json or {}),
+                question_type=q.question_type,  # type: ignore[arg-type]
+            )
+            for idx, q in enumerate(selected_questions, start=1)
+        ]
+        return MixExamResponse(
+            exam_id=None,
+            title=payload.title,
+            subject=_normalize_optional_text(payload.subject),
+            visibility=visibility,  # type: ignore[arg-type]
+            total_questions=len(public_qs),
+            deduplicated_count=deduplicated_count,
+            saved=False,
+            questions=public_qs,
+        )
+
+    parsed_qs = [
+        ParsedQuestion(
+            order_index=idx,
+            content=q.content,
+            options_json=dict(q.options_json or {}),
+            question_type=q.question_type,
+            correct_answers_json=sorted({str(a).strip().upper() for a in (q.correct_answers_json or [])}),
+            explanation=q.explanation,
+        )
+        for idx, q in enumerate(selected_questions, start=1)
+    ]
+    desc = f"Đề trộn tổng hợp từ {len(source_titles)} bộ đề ({len(parsed_qs)} câu)."
+    parsed_exam = ParsedExam(
+        title=payload.title,
+        description=desc,
+        questions=parsed_qs,
+        warnings=[],
+    )
+    saved_exams = save_parsed_exams(
+        db,
+        [parsed_exam],
+        subject=_normalize_optional_text(payload.subject),
+        tags="Trộn đề liên chương",
+        owner_id=owner_id,
+        visibility=visibility,
+    )
+    created = saved_exams[0]
+    created_qs = (
+        db.query(Question)
+        .filter(Question.exam_id == created.id)
+        .order_by(Question.order_index.asc())
+        .all()
+    )
+    return MixExamResponse(
+        exam_id=created.id,
+        title=created.title,
+        subject=created.subject,
+        visibility=(created.visibility or "public"),  # type: ignore[arg-type]
+        total_questions=created.total_questions,
+        deduplicated_count=deduplicated_count,
+        saved=True,
+        questions=[
+            QuestionPublic(
+                id=q.id,
+                order_index=q.order_index,
+                content=q.content,
+                options_json=dict(q.options_json or {}),
+                question_type=q.question_type,  # type: ignore[arg-type]
+            )
+            for q in created_qs
+        ],
+    )
+
+
+@router.get("/exams/{exam_id}/export")
+def export_exam(
+    exam_id: int,
+    format: str = Query(default="docx", description="Định dạng xuất: docx hoặc pdf"),
+    include_answers: bool = Query(default=False, description="Kèm đáp án đúng và giải thích"),
+    actor: object = Depends(get_optional_actor),
+    db: Session = Depends(get_db),
+):
+    """Export an exam to print-ready .docx or Vietnamese-safe .pdf respecting visibility."""
+    fmt = (format or "docx").strip().lower()
+    if fmt not in ("docx", "pdf"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Định dạng xuất không hợp lệ (chỉ hỗ trợ 'docx' hoặc 'pdf').",
+        )
+
+    exam = (
+        db.query(Exam)
+        .options(joinedload(Exam.questions))
+        .filter(Exam.id == exam_id)
+        .first()
+    )
+    if exam is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy bộ đề thi.",
+        )
+    _assert_can_view_exam(exam, actor)
+
+    questions = sorted(exam.questions or [], key=lambda q: q.order_index)
+    inc_ans = include_answers is True
+
+    if fmt == "docx":
+        data = export_exam_to_docx_bytes(exam, questions, include_answers=inc_ans)
+        media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        data = export_exam_to_pdf_bytes(exam, questions, include_answers=inc_ans)
+        media_type = "application/pdf"
+
+    filename = make_safe_export_filename(exam.title, fmt)
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )

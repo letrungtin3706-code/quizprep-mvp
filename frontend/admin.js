@@ -23,6 +23,8 @@
     exams: [],
     users: [],
     attempts: [],
+    reports: [],
+    reportStatusFilter: "all",
     examSearch: "",
     userSearch: "",
     uploadMode: "file",
@@ -242,14 +244,14 @@
   // ==================== TABS ====================
   function switchTab(tabName) {
     state.activeTab = tabName;
-    ["overview", "exams", "users", "attempts"].forEach((name) => {
+    ["overview", "exams", "users", "attempts", "reports"].forEach((name) => {
       $(`panel-${name}`).classList.toggle("hidden", name !== tabName);
     });
     document.querySelectorAll(".admin-nav-tab").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
       btn.className = active
-        ? "admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-900 border border-[#DFDBD0] shadow-sm whitespace-nowrap transition-colors"
-        : "admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors";
+        ? "admin-nav-tab inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white text-slate-900 border border-[#DFDBD0] shadow-sm whitespace-nowrap transition-colors"
+        : "admin-nav-tab inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors";
     });
     if (tabName === "exams" && state.editingExam) {
       closeExamEditor();
@@ -257,7 +259,7 @@
   }
 
   async function loadAllWorkspaceData() {
-    await Promise.all([loadExamsData(), loadUsersData(), loadAttemptsData()]);
+    await Promise.all([loadExamsData(), loadUsersData(), loadAttemptsData(), loadReportsData()]);
     renderOverviewSnapshots();
   }
 
@@ -924,6 +926,274 @@
     });
   }
 
+  // ==================== AREA 5: QUESTION REPORTS & ADMIN EXPORT ====================
+  function updatePendingReportsBadge(count) {
+    const badge = $("admin-reports-pending-badge");
+    if (!badge) return;
+    const n = Number(count) || 0;
+    badge.textContent = String(n);
+    badge.classList.toggle("hidden", n <= 0);
+  }
+
+  async function loadReportsData() {
+    try {
+      state.reports = await adminFetch("/api/admin/reports");
+      const pendingCnt = state.reports.filter((r) => r.status === "pending").length;
+      updatePendingReportsBadge(pendingCnt);
+      renderReportsList();
+    } catch (err) {
+      showToast(`Lỗi tải danh sách báo lỗi: ${err.message}`);
+    }
+  }
+
+  function renderReportsList() {
+    const container = $("admin-reports-list");
+    clearChildren(container);
+
+    const filter = state.reportStatusFilter || "all";
+    const items = state.reports.filter((r) => (filter === "all" ? true : r.status === filter));
+
+    if (items.length === 0) {
+      container.appendChild(
+        el(
+          "div",
+          "bg-white border border-[#E5E2D9] rounded-2xl p-8 text-center text-sm text-slate-500",
+          "Không có báo lỗi câu hỏi nào trong mục này."
+        )
+      );
+      return;
+    }
+
+    items.forEach((rep) => {
+      const isPending = rep.status === "pending";
+      const card = el(
+        "article",
+        isPending
+          ? "bg-white border-2 border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3.5"
+          : "bg-white border border-[#E5E2D9] rounded-2xl p-4 sm:p-5 space-y-3.5"
+      );
+
+      // Header row
+      const head = el("div", "flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE2] pb-2.5");
+      const left = el("div", "flex items-center gap-2 flex-wrap");
+      left.appendChild(
+        el("span", "px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-bold", `Báo lỗi #${rep.id}`)
+      );
+      left.appendChild(
+        el("span", "text-xs font-semibold text-slate-700", `${rep.exam_title} (Câu #${rep.question_order_index})`)
+      );
+      head.appendChild(left);
+
+      const statusText =
+        rep.status === "pending"
+          ? "Chờ duyệt"
+          : rep.status === "resolved"
+          ? "Đã duyệt & sửa"
+          : "Đã bỏ qua";
+      const statusCls =
+        rep.status === "pending"
+          ? "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-300"
+          : rep.status === "resolved"
+          ? "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
+          : "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200";
+      head.appendChild(el("span", statusCls, statusText));
+      card.appendChild(head);
+
+      // Question content & options
+      card.appendChild(el("p", "text-sm font-bold text-slate-900 whitespace-pre-wrap break-anywhere", rep.question_content));
+      const optsGrid = el("div", "grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-700");
+      Object.keys(rep.question_options || {})
+        .sort()
+        .forEach((k) => {
+          optsGrid.appendChild(
+            el(
+              "div",
+              "px-2.5 py-1.5 rounded-xl bg-[#FAF9F5] border border-[#EAE7DE] break-anywhere",
+              `${k}. ${rep.question_options[k]}`
+            )
+          );
+        });
+      card.appendChild(optsGrid);
+
+      // Side-by-side Answer Comparison
+      const compareRow = el("div", "grid grid-cols-1 sm:grid-cols-2 gap-3");
+      const curBox = el("div", "rounded-xl bg-rose-50/70 border border-rose-200 p-3 space-y-1");
+      curBox.appendChild(el("p", "text-[11px] font-semibold text-rose-800", "Đáp án hiện tại trong DB"));
+      curBox.appendChild(
+        el(
+          "p",
+          "text-sm font-extrabold font-code text-rose-900",
+          (rep.current_correct_answers || []).join(", ") || "Chưa có"
+        )
+      );
+
+      const sugBox = el("div", "rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 space-y-1");
+      sugBox.appendChild(el("p", "text-[11px] font-semibold text-emerald-800", "Đáp án gợi ý từ người báo lỗi"));
+      sugBox.appendChild(
+        el(
+          "p",
+          "text-sm font-extrabold font-code text-emerald-900",
+          (rep.suggested_answers || []).join(", ") || "Không gợi ý cụ thể"
+        )
+      );
+      compareRow.appendChild(curBox);
+      compareRow.appendChild(sugBox);
+      card.appendChild(compareRow);
+
+      // Reason & Reporter
+      const reasonBox = el("div", "rounded-xl bg-[#FAF9F5] border border-[#E5E2D9] p-3 text-xs text-slate-700 space-y-1");
+      reasonBox.appendChild(
+        el(
+          "p",
+          "font-semibold text-slate-900",
+          `Gửi bởi: ${rep.reporter_name} (${formatDateTimeVN(rep.created_at)})`
+        )
+      );
+      reasonBox.appendChild(el("p", "whitespace-pre-wrap break-anywhere", rep.reason));
+      card.appendChild(reasonBox);
+
+      // Action bar for pending reports
+      if (isPending) {
+        const actionWrap = el("div", "space-y-3 pt-1 border-t border-[#EFECE2]");
+        const pickRow = el("div", "flex flex-wrap items-center gap-2");
+        pickRow.appendChild(el("span", "text-xs font-semibold text-slate-700", "Chọn đáp án cuối cùng để lưu:"));
+
+        const defaultSet = new Set(
+          (rep.suggested_answers && rep.suggested_answers.length > 0
+            ? rep.suggested_answers
+            : rep.current_correct_answers) || []
+        );
+        const answerCheckboxes = {};
+        Object.keys(rep.question_options || {})
+          .sort()
+          .forEach((k) => {
+            const cId = `rep-${rep.id}-ans-${k}`;
+            const lbl = el(
+              "label",
+              "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#D8D4C8] bg-[#FAF9F5] text-xs font-bold text-slate-800 cursor-pointer"
+            );
+            lbl.setAttribute("for", cId);
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.id = cId;
+            chk.checked = defaultSet.has(k);
+            chk.className = "accent-emerald-600";
+            answerCheckboxes[k] = chk;
+            lbl.appendChild(chk);
+            lbl.appendChild(document.createTextNode(k));
+            pickRow.appendChild(lbl);
+          });
+        actionWrap.appendChild(pickRow);
+
+        const expId = `rep-${rep.id}-exp`;
+        const expLbl = el("label", "block text-xs font-semibold text-slate-700", "Cập nhật giải thích (tùy chọn)");
+        expLbl.setAttribute("for", expId);
+        const expInput = document.createElement("input");
+        expInput.type = "text";
+        expInput.id = expId;
+        expInput.value = rep.current_explanation || "";
+        expInput.placeholder = "Ghi chú hiệu đính đáp án...";
+        expInput.className = "w-full px-3 py-1.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600";
+        actionWrap.appendChild(expLbl);
+        actionWrap.appendChild(expInput);
+
+        const btns = el("div", "flex flex-wrap items-center justify-end gap-2");
+        const dismissBtn = el(
+          "button",
+          "px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs font-semibold transition-colors",
+          "Bỏ qua"
+        );
+        dismissBtn.type = "button";
+        dismissBtn.addEventListener("click", async () => {
+          dismissBtn.disabled = true;
+          try {
+            await adminFetch(`/api/admin/reports/${rep.id}/dismiss`, { method: "POST" });
+            showToast(`Đã bỏ qua báo lỗi #${rep.id}.`);
+            await loadReportsData();
+          } catch (err) {
+            showToast(err.message);
+            dismissBtn.disabled = false;
+          }
+        });
+
+        const approveBtn = el(
+          "button",
+          "px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-xs font-semibold shadow-sm transition-colors",
+          "Duyệt & Cập nhật đáp án"
+        );
+        approveBtn.type = "button";
+        approveBtn.addEventListener("click", async () => {
+          const finalAnswers = Object.entries(answerCheckboxes)
+            .filter(([, chk]) => chk.checked)
+            .map(([k]) => k);
+          if (finalAnswers.length === 0) {
+            showToast("Vui lòng chọn ít nhất 1 đáp án đúng trước khi duyệt.");
+            return;
+          }
+          approveBtn.disabled = true;
+          approveBtn.textContent = "Đang cập nhật...";
+          try {
+            await adminFetch(`/api/admin/reports/${rep.id}/approve`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                correct_answers: finalAnswers,
+                explanation: expInput.value.trim() || null,
+              }),
+            });
+            showToast(`Đã duyệt báo lỗi #${rep.id} và cập nhật đáp án thành ${finalAnswers.join(", ")}!`);
+            await loadReportsData();
+          } catch (err) {
+            showToast(err.message);
+            approveBtn.disabled = false;
+            approveBtn.textContent = "Duyệt & Cập nhật đáp án";
+          }
+        });
+
+        btns.appendChild(dismissBtn);
+        btns.appendChild(approveBtn);
+        actionWrap.appendChild(btns);
+        card.appendChild(actionWrap);
+      }
+
+      container.appendChild(card);
+    });
+  }
+
+  async function exportExamFromAdmin(examId, fmt, includeAnswers) {
+    try {
+      const resp = await fetch(
+        `${API_BASE}/api/exams/${examId}/export?format=${encodeURIComponent(fmt)}&include_answers=${includeAnswers ? "true" : "false"}`,
+        { headers: { "X-Admin-Key": state.adminKey } }
+      );
+      if (!resp.ok) {
+        let msg = `Lỗi xuất file (HTTP ${resp.status})`;
+        try {
+          const data = await resp.json();
+          if (data && data.detail) msg = data.detail;
+        } catch (_) {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const disp = resp.headers.get("Content-Disposition") || "";
+      const match = disp.match(/filename="([^"]+)"/i);
+      const filename = match ? match[1] : `QuizPrep_exam_${examId}.${fmt}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Đã tải xuống ${filename}!`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   // ==================== CONFIRMATION MODAL ====================
   function openConfirmModal(title, body, okLabel, onConfirm) {
     $("admin-confirm-title").textContent = title;
@@ -985,6 +1255,16 @@
     // Editor controls
     $("btn-editor-back").addEventListener("click", closeExamEditor);
     $("admin-edit-exam-form").addEventListener("submit", handleSaveExamMeta);
+    $("btn-editor-export-docx").addEventListener("click", () => {
+      if (state.editingExam) {
+        exportExamFromAdmin(state.editingExam.id, "docx", $("editor-export-with-answers").checked);
+      }
+    });
+    $("btn-editor-export-pdf").addEventListener("click", () => {
+      if (state.editingExam) {
+        exportExamFromAdmin(state.editingExam.id, "pdf", $("editor-export-with-answers").checked);
+      }
+    });
     $("btn-editor-share").addEventListener("click", () => {
       if (state.editingExam) copyShareLink(state.editingExam.id);
     });
@@ -992,13 +1272,18 @@
       if (state.editingExam) confirmDeleteExam(state.editingExam.id, state.editingExam.title);
     });
 
-    // Users & Attempts controls
+    // Users, Attempts & Reports controls
     $("admin-user-search").addEventListener("input", (e) => {
       state.userSearch = e.target.value || "";
       renderUsersTable();
     });
     $("btn-reload-users").addEventListener("click", loadUsersData);
     $("btn-reload-attempts").addEventListener("click", loadAttemptsData);
+    $("admin-report-status-filter").addEventListener("change", (e) => {
+      state.reportStatusFilter = e.target.value || "all";
+      renderReportsList();
+    });
+    $("btn-reload-reports").addEventListener("click", loadReportsData);
 
     // Confirm modal
     $("btn-confirm-cancel").addEventListener("click", closeConfirmModal);

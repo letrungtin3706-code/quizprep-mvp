@@ -518,3 +518,96 @@ class HistoryAttemptItem(BaseModel):
     total_questions: int
     duration_seconds: Optional[int] = None
     submitted_at: datetime
+
+
+# ==================== CROWDSOURCED QUESTION REPORTS ====================
+ReportStatusLiteral = Literal["pending", "resolved", "dismissed"]
+
+
+class QuestionReportCreateRequest(BaseModel):
+    """Payload to report a question/answer issue (guest or authenticated)."""
+
+    exam_id: int
+    question_id: int
+    suggested_answers: Optional[list[str]] = None
+    reason: str = Field(min_length=3, max_length=1500)
+    reporter_name: Optional[str] = Field(default=None, max_length=255)
+
+
+class QuestionReportResponse(BaseModel):
+    """Confirmation response after creating a question report."""
+
+    id: int
+    exam_id: int
+    question_id: int
+    reporter_name: Optional[str] = None
+    suggested_answers: list[str] = Field(default_factory=list)
+    reason: str
+    status: ReportStatusLiteral = "pending"
+    created_at: datetime
+
+
+class AdminQuestionReportItem(BaseModel):
+    """Detailed report item returned to Admin for 1-click review & approval."""
+
+    id: int
+    exam_id: int
+    exam_title: str
+    question_id: int
+    question_order_index: int
+    question_content: str
+    question_options: dict[str, str]
+    current_correct_answers: list[str]
+    current_explanation: Optional[str] = None
+    suggested_answers: list[str] = Field(default_factory=list)
+    reason: str
+    reporter_name: str
+    status: ReportStatusLiteral
+    created_at: datetime
+
+
+class AdminReportApproveRequest(BaseModel):
+    """Optional overrides when Admin approves a question report."""
+
+    correct_answers: Optional[list[str]] = None
+    explanation: Optional[str] = None
+
+
+# ==================== CROSS-CHAPTER EXAM MIXER ====================
+class MixSourceItem(BaseModel):
+    """One source exam and how many random questions to draw from it."""
+
+    exam_id: int
+    count: int = Field(ge=1, le=500)
+
+
+class MixExamRequest(BaseModel):
+    """Request payload for mixing questions across multiple chapters/exams."""
+
+    title: str = Field(min_length=1, max_length=255)
+    subject: Optional[str] = Field(default=None, max_length=255)
+    visibility: VisibilityLiteral = "public"
+    sources: list[MixSourceItem] = Field(min_length=1)
+    deduplicate: bool = True
+    save_as_exam: bool = True
+
+    @field_validator("title")
+    @classmethod
+    def clean_mix_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Tên bộ đề tổng hợp không được để trống.")
+        return cleaned
+
+
+class MixExamResponse(BaseModel):
+    """Result of cross-chapter exam mixing."""
+
+    exam_id: Optional[int] = None
+    title: str
+    subject: Optional[str] = None
+    visibility: VisibilityLiteral = "public"
+    total_questions: int
+    deduplicated_count: int = 0
+    saved: bool = True
+    questions: list[QuestionPublic] = Field(default_factory=list)

@@ -75,6 +75,10 @@ def ensure_schema_migrations(target_engine=engine) -> None:
         if "duration_seconds" not in attempt_cols:
             statements.append("ALTER TABLE attempts ADD COLUMN duration_seconds INTEGER")
 
+    if not inspector.has_table("question_reports") and "question_reports" in Base.metadata.tables:
+        Base.metadata.tables["question_reports"].create(bind=target_engine, checkfirst=True)
+        logger.info("Applied schema migration: created table question_reports")
+
     if not statements:
         return
 

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.auth_utils import is_valid_admin_key
 from app.database import get_db
-from app.models import Attempt, EmailOTP, Exam, User, ensure_utc
+from app.models import Attempt, EmailOTP, Exam, QuestionReport, User, ensure_utc
 from app.schemas import MessageResponse
 
 router = APIRouter(prefix="/api", tags=["Analytics & Admin Workspace"])
@@ -90,6 +90,7 @@ class AdminStatsResponse(BaseModel):
     total_attempts_all_time: int
     total_attempts_today: int
     total_users: int
+    pending_reports: int = 0
 
 
 class AdminExamItem(BaseModel):
@@ -167,6 +168,12 @@ def get_admin_stats(
     total_exams = int(db.query(func.count(Exam.id)).scalar() or 0)
     total_attempts_all_time = int(db.query(func.count(Attempt.id)).scalar() or 0)
     total_users = int(db.query(func.count(User.id)).scalar() or 0)
+    pending_reports = int(
+        db.query(func.count(QuestionReport.id))
+        .filter(QuestionReport.status == "pending")
+        .scalar()
+        or 0
+    )
 
     ref_utc = ensure_utc(_now_utc) if _now_utc is not None else datetime.now(timezone.utc)
     now_vn = ref_utc.astimezone(VN_TZ)
@@ -193,6 +200,7 @@ def get_admin_stats(
         total_attempts_all_time=total_attempts_all_time,
         total_attempts_today=total_attempts_today,
         total_users=total_users,
+        pending_reports=pending_reports,
     )
 
 

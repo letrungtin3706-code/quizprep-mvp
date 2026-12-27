@@ -188,6 +188,19 @@
           >
             Lịch sử nộp bài gần đây
           </button>
+          <button
+            type="button"
+            data-tab="reports"
+            class="admin-nav-tab inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors"
+          >
+            <span>Báo lỗi câu hỏi</span>
+            <span
+              id="admin-reports-pending-badge"
+              class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white"
+            >
+              0
+            </span>
+          </button>
         </nav>
       </div>
     </header>
@@ -464,7 +477,25 @@
             >
               ← Quay lại danh sách bộ đề
             </button>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <label for="editor-export-with-answers" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF9F5] border border-[#DFDBD0] text-xs font-medium text-slate-700 cursor-pointer">
+                <input id="editor-export-with-answers" type="checkbox" checked class="accent-emerald-600" />
+                <span>Kèm đáp án</span>
+              </label>
+              <button
+                id="btn-editor-export-docx"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs font-semibold transition-colors"
+              >
+                Xuất .docx
+              </button>
+              <button
+                id="btn-editor-export-pdf"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs font-semibold transition-colors"
+              >
+                Xuất .pdf
+              </button>
               <button
                 id="btn-editor-share"
                 type="button"
@@ -632,6 +663,37 @@
             </table>
           </div>
         </div>
+      </section>
+
+      <!-- ==================== TAB PANEL 5: QUESTION REPORTS (CROWDSOURCED QA) ==================== -->
+      <section id="panel-reports" class="hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Báo lỗi câu hỏi &amp; đáp án từ người học</h3>
+            <p class="text-xs text-slate-600">So sánh đáp án hiện tại với đáp án gợi ý và duyệt cập nhật thẳng vào ngân hàng câu hỏi trong 1 lần bấm.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <label for="admin-report-status-filter" class="sr-only">Lọc trạng thái báo lỗi</label>
+            <select
+              id="admin-report-status-filter"
+              class="px-3 py-2 rounded-xl border border-[#D8D4C8] bg-white text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              <option value="all">Tất cả trạng thái</option>
+              <option value="pending">Chờ duyệt</option>
+              <option value="resolved">Đã duyệt &amp; sửa</option>
+              <option value="dismissed">Đã bỏ qua</option>
+            </select>
+            <button
+              id="btn-reload-reports"
+              type="button"
+              class="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors"
+            >
+              Tải lại
+            </button>
+          </div>
+        </div>
+
+        <div id="admin-reports-list" class="space-y-4"></div>
       </section>
     </main>
 
