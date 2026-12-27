@@ -69,6 +69,7 @@ class Exam(Base):
     subject = Column(String(255), nullable=True, index=True)
     tags = Column(String(500), nullable=True)
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    visibility = Column(String(20), nullable=False, default="public", index=True)
     total_questions = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 

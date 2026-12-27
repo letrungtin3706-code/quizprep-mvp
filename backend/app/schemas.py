@@ -4,6 +4,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+VisibilityLiteral = Literal["public", "unlisted", "private"]
 
 
 class ExamSummary(BaseModel):
@@ -17,6 +18,7 @@ class ExamSummary(BaseModel):
     subject: Optional[str] = None
     tags: Optional[str] = None
     owner_id: Optional[int] = None
+    visibility: VisibilityLiteral = "public"
     total_questions: int
     created_at: datetime
 
@@ -43,6 +45,8 @@ class ExamDetailResponse(BaseModel):
     description: Optional[str] = None
     subject: Optional[str] = None
     tags: Optional[str] = None
+    owner_id: Optional[int] = None
+    visibility: VisibilityLiteral = "public"
     total_questions: int
     created_at: datetime
     questions: list[QuestionPublic]
@@ -57,6 +61,7 @@ class UploadedExamItem(BaseModel):
     subject: Optional[str] = None
     tags: Optional[str] = None
     owner_id: Optional[int] = None
+    visibility: VisibilityLiteral = "public"
     total_questions: int
     warnings: list[str] = Field(default_factory=list)
 
@@ -184,6 +189,7 @@ class ExamStudyResponse(BaseModel):
     description: Optional[str] = None
     subject: Optional[str] = None
     tags: Optional[str] = None
+    visibility: VisibilityLiteral = "public"
     total_questions: int
     study_count: int
     questions: list[StudyQuestionItem]
@@ -196,6 +202,104 @@ class ExamUpdateRequest(BaseModel):
     description: Optional[str] = None
     subject: Optional[str] = Field(default=None, max_length=255)
     tags: Optional[str] = Field(default=None, max_length=500)
+    visibility: Optional[VisibilityLiteral] = None
+
+
+class PreviewQuestionItem(BaseModel):
+    """Single parsed question returned by POST /api/exams/parse-preview."""
+
+    order_index: int
+    content: str
+    options: dict[str, str]
+    question_type: Literal["single", "multiple"]
+    correct_answers: list[str] = Field(default_factory=list)
+    explanation: Optional[str] = None
+    needs_review: bool = False
+    warning_reason: Optional[str] = None
+
+
+class ParsePreviewPart(BaseModel):
+    """One parsed exam section returned inside parse-preview."""
+
+    title: str
+    description: Optional[str] = None
+    questions: list[PreviewQuestionItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    review_count: int = 0
+
+
+class ParsePreviewResponse(BaseModel):
+    """Non-persisting preview response for POST /api/exams/parse-preview."""
+
+    suggested_title: str
+    parts: list[ParsePreviewPart] = Field(default_factory=list)
+    questions: list[PreviewQuestionItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    total_questions: int = 0
+    review_count: int = 0
+
+
+class FromPreviewQuestionInput(BaseModel):
+    """Validated question payload submitted from the preview editor."""
+
+    content: str = Field(min_length=1)
+    options: dict[str, str]
+    correct_answers: list[str]
+    explanation: Optional[str] = None
+
+    @field_validator("content")
+    @classmethod
+    def clean_preview_content(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Nội dung câu hỏi không được để trống.")
+        return cleaned
+
+    @field_validator("options")
+    @classmethod
+    def clean_preview_options(cls, v: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for k, val in (v or {}).items():
+            key = str(k).strip().upper()
+            text_val = str(val or "").strip()
+            if key and text_val:
+                cleaned[key] = text_val
+        if len(cleaned) < 2:
+            raise ValueError("Mỗi câu hỏi phải có ít nhất 2 phương án trả lời.")
+        return cleaned
+
+    @field_validator("correct_answers", mode="before")
+    @classmethod
+    def clean_preview_answers(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            items = [c.strip().upper() for c in v.split(",") if c.strip()]
+        elif isinstance(v, list):
+            items = [str(c).strip().upper() for c in v if str(c).strip()]
+        else:
+            raise ValueError("Đáp án đúng không hợp lệ.")
+        unique = sorted(set(items))
+        if not unique:
+            raise ValueError("Mỗi câu hỏi phải chọn ít nhất 1 đáp án đúng.")
+        return unique
+
+
+class FromPreviewExamRequest(BaseModel):
+    """Request payload for saving a reviewed exam via POST /api/exams/from-preview."""
+
+    title: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = None
+    subject: Optional[str] = Field(default=None, max_length=255)
+    tags: Optional[str] = Field(default=None, max_length=500)
+    visibility: VisibilityLiteral = "public"
+    questions: list[FromPreviewQuestionInput] = Field(min_length=1)
+
+    @field_validator("title")
+    @classmethod
+    def clean_exam_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Tên bộ đề không được để trống.")
+        return cleaned
 
     @field_validator("title")
     @classmethod

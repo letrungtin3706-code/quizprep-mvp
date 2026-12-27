@@ -262,6 +262,17 @@ def get_optional_current_user(
     return _resolve_user_from_credentials(credentials, db)
 
 
+def get_optional_actor(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    """Return ADMIN_ACTOR if X-Admin-Key is valid, User if Bearer JWT is valid, else None (guest)."""
+    if is_valid_admin_key(x_admin_key):
+        return ADMIN_ACTOR
+    return _resolve_user_from_credentials(credentials, db)
+
+
 def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
     db: Session = Depends(get_db),

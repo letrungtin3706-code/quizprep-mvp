@@ -18,6 +18,7 @@ def save_parsed_exams(
     subject: str | None = None,
     tags: str | None = None,
     owner_id: int | None = None,
+    visibility: str = "public",
 ) -> list[Exam]:
     """Persist parsed exams and their questions in the database."""
     created_exams: list[Exam] = []
@@ -30,6 +31,7 @@ def save_parsed_exams(
             subject=subject,
             tags=tags,
             owner_id=owner_id,
+            visibility=visibility or "public",
             total_questions=len(parsed.questions),
         )
         db.add(exam)

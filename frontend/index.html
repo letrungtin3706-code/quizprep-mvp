@@ -360,6 +360,8 @@
           </a>
         </div>
 
+        <!-- STEP 1: UPLOAD / PASTE INPUT -->
+        <div id="upload-step-1" class="space-y-4">
         <!-- Tabs -->
         <div class="inline-flex rounded-2xl bg-[#F3F1EA] border border-[#E5E2D9] p-1 w-full sm:w-auto">
           <button
@@ -482,10 +484,163 @@
               type="submit"
               class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-semibold shadow-sm transition-colors flex items-center justify-center gap-2"
             >
-              <span id="upload-submit-label">Bóc tách &amp; Tạo bộ đề ngay</span>
+              <span id="upload-submit-label">Phân tích &amp; Xem trước</span>
             </button>
           </div>
         </form>
+        </div>
+
+        <!-- STEP 2: PARSER PREVIEW & QUICK EDIT -->
+        <div id="upload-preview-panel" class="hidden space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE7DE] pb-3">
+            <div>
+              <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Bước 2: Xem trước &amp; Sửa nhanh trước khi lưu</h3>
+              <p class="text-xs text-slate-600 mt-0.5">Kiểm tra lại các câu hỏi đã bóc tách, sửa trực tiếp câu thiếu đáp án rồi bấm xuất bản.</p>
+            </div>
+            <button
+              id="btn-preview-back"
+              type="button"
+              class="px-3.5 py-2 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors"
+            >
+              Quay lại chọn file / văn bản
+            </button>
+          </div>
+
+          <!-- Part switcher (shown when file contains multiple PHẦN) -->
+          <div id="preview-parts-tabs" class="hidden flex flex-wrap items-center gap-2"></div>
+
+          <!-- Quick Stats & Filter Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FAF9F5] border border-[#E5E2D9] px-4 py-3">
+            <div class="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+              <span class="font-semibold text-slate-700">
+                Tổng bóc tách: <strong id="preview-stat-total" class="font-code text-slate-900">0</strong> câu
+              </span>
+              <span class="font-semibold text-slate-700">
+                Cần kiểm tra lại: <strong id="preview-stat-review" class="font-code text-rose-700">0</strong> câu
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                id="btn-preview-filter-errors"
+                type="button"
+                aria-pressed="false"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+              >
+                Chỉ hiện câu lỗi
+              </button>
+              <button
+                id="btn-preview-add-q"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#EFECE2] text-slate-800 border border-[#DFDBD0] text-xs font-semibold transition-colors"
+              >
+                + Thêm câu mới
+              </button>
+            </div>
+          </div>
+
+          <!-- Metadata & Visibility Settings -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label for="preview-exam-title" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                Tên bộ đề
+              </label>
+              <input
+                id="preview-exam-title"
+                type="text"
+                maxlength="255"
+                placeholder="Nhập tên bộ đề"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+              />
+            </div>
+            <div>
+              <label for="preview-exam-subject" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                Môn học / Học phần
+              </label>
+              <input
+                id="preview-exam-subject"
+                type="text"
+                maxlength="255"
+                placeholder="Ví dụ: Lập trình Web"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+              />
+            </div>
+            <div>
+              <label for="preview-exam-tags" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+                Tags (cách nhau bởi dấu phẩy)
+              </label>
+              <input
+                id="preview-exam-tags"
+                type="text"
+                maxlength="500"
+                placeholder="Ví dụ: Chương 2, Giữa kỳ"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+              />
+            </div>
+          </div>
+
+          <!-- Visibility Selector -->
+          <fieldset class="space-y-2">
+            <legend class="text-xs sm:text-sm font-semibold text-slate-700">Chế độ hiển thị bộ đề</legend>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label
+                for="preview-vis-public"
+                class="flex items-start gap-2.5 p-3 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] hover:border-blue-400 cursor-pointer transition-colors"
+              >
+                <input id="preview-vis-public" type="radio" name="preview-visibility" value="public" checked class="mt-0.5 accent-blue-600" />
+                <span class="text-xs leading-snug">
+                  <strong class="block text-slate-900">Công khai</strong>
+                  <span class="text-slate-600">Hiện trên trang chủ cho mọi người tìm kiếm và làm bài.</span>
+                </span>
+              </label>
+              <label
+                for="preview-vis-unlisted"
+                class="flex items-start gap-2.5 p-3 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] hover:border-blue-400 cursor-pointer transition-colors"
+              >
+                <input id="preview-vis-unlisted" type="radio" name="preview-visibility" value="unlisted" class="mt-0.5 accent-blue-600" />
+                <span class="text-xs leading-snug">
+                  <strong class="block text-slate-900">Chỉ người có link</strong>
+                  <span class="text-slate-600">Ẩn khỏi thư viện chung, chỉ ai nhận link chia sẻ mới vào được.</span>
+                </span>
+              </label>
+              <label
+                id="preview-vis-private-label"
+                for="preview-vis-private"
+                class="flex items-start gap-2.5 p-3 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] hover:border-blue-400 cursor-pointer transition-colors"
+              >
+                <input id="preview-vis-private" type="radio" name="preview-visibility" value="private" class="mt-0.5 accent-blue-600" />
+                <span class="text-xs leading-snug">
+                  <strong class="block text-slate-900">Riêng tư</strong>
+                  <span id="preview-private-hint" class="text-slate-600">Chỉ mình bạn (sau khi đăng nhập) mới thấy và làm đề này.</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+
+          <!-- Warnings from Parser -->
+          <div id="preview-parser-warnings-box" class="hidden rounded-2xl bg-amber-50 border border-amber-200 p-3.5 space-y-1">
+            <p class="text-xs sm:text-sm font-bold text-amber-900">Ghi chú từ bộ phân tích:</p>
+            <ul id="preview-parser-warnings-list" class="list-disc list-inside text-xs text-amber-800 space-y-0.5"></ul>
+          </div>
+
+          <!-- Editable Question List -->
+          <div id="preview-questions-list" class="space-y-4"></div>
+
+          <!-- Publish Error & Submit -->
+          <div id="preview-publish-error" class="hidden rounded-2xl bg-rose-50 border border-rose-200 p-3.5 text-xs sm:text-sm text-rose-800"></div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#EAE7DE]">
+            <p class="text-xs text-slate-500">
+              Hệ thống sẽ chỉ lưu bộ đề sau khi bạn bấm xuất bản.
+            </p>
+            <button
+              id="btn-preview-publish"
+              type="button"
+              class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-sm font-semibold shadow-sm transition-colors"
+            >
+              Lưu &amp; Xuất bản bộ đề
+            </button>
+          </div>
+        </div>
 
         <!-- Upload Error -->
         <div id="upload-error-box" class="hidden rounded-2xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800"></div>
@@ -1179,6 +1334,17 @@
               placeholder="Ví dụ: PHP, MySQL"
               class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
             />
+          </div>
+          <div class="sm:col-span-2">
+            <label for="manage-exam-visibility" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">Chế độ hiển thị</label>
+            <select
+              id="manage-exam-visibility"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+            >
+              <option value="public">Công khai (hiện trên thư viện chung)</option>
+              <option value="unlisted">Chỉ người có link (ẩn khỏi thư viện chung)</option>
+              <option value="private">Riêng tư (chỉ chủ sở hữu thấy)</option>
+            </select>
           </div>
           <div class="sm:col-span-2">
             <label for="manage-exam-desc" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">Mô tả ngắn</label>

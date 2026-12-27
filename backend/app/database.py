@@ -49,6 +49,11 @@ def ensure_schema_migrations(target_engine=engine) -> None:
                 "ALTER TABLE exams ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL"
             )
             statements.append("CREATE INDEX IF NOT EXISTS ix_exams_owner_id ON exams (owner_id)")
+        if "visibility" not in exam_cols:
+            statements.append(
+                "ALTER TABLE exams ADD COLUMN visibility VARCHAR(20) NOT NULL DEFAULT 'public'"
+            )
+            statements.append("CREATE INDEX IF NOT EXISTS ix_exams_visibility ON exams (visibility)")
 
     if inspector.has_table("users"):
         user_cols = {col["name"] for col in inspector.get_columns("users")}

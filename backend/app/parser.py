@@ -77,6 +77,31 @@ class ParsedExam:
 
 
 @dataclass
+class ParsedPreviewQuestion:
+    """Single parsed question for preview mode (retains items needing review)."""
+
+    order_index: int
+    content: str
+    options: dict[str, str]
+    question_type: Literal["single", "multiple"]
+    correct_answers: list[str] = field(default_factory=list)
+    explanation: Optional[str] = None
+    needs_review: bool = False
+    warning_reason: Optional[str] = None
+
+
+@dataclass
+class ParsedPreviewExam:
+    """Parsed exam section for non-persisting preview UI."""
+
+    title: str
+    description: Optional[str] = None
+    questions: list[ParsedPreviewQuestion] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    review_count: int = 0
+
+
+@dataclass
 class _StyledSpan:
     start: int
     end: int
@@ -204,10 +229,202 @@ def _extract_paragraph_line_blocks(para: Paragraph) -> list[_LineBlock]:
     return lines
 
 
+_TABLE_OPTION_WORD_RE = re.compile(
+    r"^(?P<star>\*)?\s*(?:Lựa\s*chọn|Phương\s*án|Đáp\s*án|Option|Choice)\s*(?P<key>[1-6A-Fa-f])\s*[\.\)\:\-]?\s*\*?$",
+    re.IGNORECASE,
+)
+_TABLE_OPTION_LETTER_RE = re.compile(
+    r"^(?P<star>\*)?\s*(?P<key>[A-Fa-f])\s*[\.\)\:]?\s*\*?$"
+)
+_TABLE_CHAPTER_RE = re.compile(r"^(?:CHƯƠNG|PHẦN)\s+[0-9IVXLCDM]+\b", re.IGNORECASE)
+_NUM_TO_LETTER = {"1": "A", "2": "B", "3": "C", "4": "D", "5": "E", "6": "F"}
+
+
+def _cell_has_non_white_shading(cell) -> bool:
+    """Return True if a python-docx table cell has a non-white background fill (w:shd)."""
+    try:
+        shd_nodes = cell._tc.xpath("./w:tcPr/w:shd")
+        for node in shd_nodes:
+            for attr_name, attr_val in node.attrib.items():
+                if attr_name.endswith("}fill") or attr_name == "fill":
+                    val = str(attr_val or "").strip().upper()
+                    if val and val not in ("AUTO", "FFFFFF", "000000", "NIL", "NONE"):
+                        return True
+    except Exception:
+        pass
+    return False
+
+
+def _extract_cell_info(cell) -> tuple[str, bool, bool, bool, bool]:
+    """Return (text, underline, font_color, highlight_or_shading, bold) for a docx table cell."""
+    text_parts: list[str] = []
+    underline = False
+    font_color = False
+    highlight = _cell_has_non_white_shading(cell)
+    bold_chars = 0
+    total_chars = 0
+
+    for para in cell.paragraphs:
+        p_text = para.text.strip()
+        if p_text:
+            text_parts.append(p_text)
+        for run in para.runs:
+            r_text = (run.text or "").strip()
+            if not r_text:
+                continue
+            u, fc, hl, b = _run_style_flags(run)
+            if u:
+                underline = True
+            if fc:
+                font_color = True
+            if hl:
+                highlight = True
+            total_chars += len(r_text)
+            if b:
+                bold_chars += len(r_text)
+
+    # Treat cell as bold if at least half of its non-whitespace characters are bold
+    bold = total_chars > 0 and (bold_chars * 2 >= total_chars)
+    return " ".join(text_parts).strip(), underline, font_color, highlight, bold
+
+
+def _match_table_option_label(label_text: str, allow_bare_letter: bool = True) -> Optional[tuple[str, bool]]:
+    """Match 'Lựa chọn 1'..'4' or 'A.'..'D.' in a table label cell -> (letter, has_star)."""
+    cleaned = _strip_md_inline(label_text).strip()
+    if not cleaned:
+        return None
+    m = _TABLE_OPTION_WORD_RE.match(cleaned)
+    if m:
+        raw_key = m.group("key").upper()
+        letter = _NUM_TO_LETTER.get(raw_key, raw_key)
+        has_star = bool(m.group("star")) or cleaned.endswith("*")
+        return letter, has_star
+    if allow_bare_letter:
+        m2 = _TABLE_OPTION_LETTER_RE.match(cleaned)
+        if m2:
+            letter = m2.group("key").upper()
+            has_star = bool(m2.group("star")) or cleaned.endswith("*")
+            return letter, has_star
+    return None
+
+
+def _extract_question_table_blocks(table: Table, q_counter_start: int) -> tuple[Optional[list[tuple[str, object]]], int]:
+    """
+    If `table` is a quiz-question table (e.g. merged question row + 'Lựa chọn 1..4' or 'A..D' rows),
+    convert it into styled ('line', _LineBlock) items while preserving run/cell answer styling.
+    Returns (None, q_counter_start) if `table` is NOT a question table (e.g. an answer-key table).
+    """
+    logical_rows: list[list[tuple[str, bool, bool, bool, bool]]] = []
+    for row in table.rows:
+        seen_tcs: set[int] = set()
+        row_cells: list[tuple[str, bool, bool, bool, bool]] = []
+        for cell in row.cells:
+            tc_id = id(cell._tc)
+            if tc_id in seen_tcs:
+                continue
+            seen_tcs.add(tc_id)
+            info = _extract_cell_info(cell)
+            if info[0]:
+                row_cells.append(info)
+        if row_cells:
+            logical_rows.append(row_cells)
+
+    if len(logical_rows) < 3:
+        return None, q_counter_start
+
+    # Count rows that look like option rows (col 0 = option label, col 1+ = option content)
+    option_row_flags: list[Optional[tuple[str, bool]]] = []
+    option_word_hits = 0
+    option_letter_hits = 0
+    for r_cells in logical_rows:
+        if len(r_cells) >= 2:
+            matched = _match_table_option_label(r_cells[0][0], allow_bare_letter=True)
+            # For bare letter labels (A/B/C/D), ensure col 1 isn't just another number (like answer tables)
+            if matched and _TABLE_OPTION_WORD_RE.match(_strip_md_inline(r_cells[0][0]).strip()):
+                option_word_hits += 1
+                option_row_flags.append(matched)
+                continue
+            if matched and not re.match(r"^\d+$", r_cells[1][0].strip()):
+                option_letter_hits += 1
+                option_row_flags.append(matched)
+                continue
+        option_row_flags.append(None)
+
+    is_question_table = (option_word_hits >= 2) or (option_letter_hits >= 3)
+    if not is_question_table:
+        return None, q_counter_start
+
+    out_blocks: list[tuple[str, object]] = []
+    q_num = q_counter_start
+
+    for idx, r_cells in enumerate(logical_rows):
+        opt_match = option_row_flags[idx]
+        if opt_match is not None:
+            letter, label_star = opt_match
+            lbl_info = r_cells[0]
+            content_cells = r_cells[1:]
+            opt_text = " ".join(c[0] for c in content_cells if c[0]).strip()
+            has_star = label_star
+            if opt_text.startswith("*"):
+                has_star = True
+                opt_text = opt_text[1:].strip()
+
+            # Combine style flags: content cell drives bold (since 'Lựa chọn 1..4' labels are often uniformly bold),
+            # while underline/color/highlight/shading on either label or content cell marks the option.
+            underline = lbl_info[1] or any(c[1] for c in content_cells)
+            font_color = lbl_info[2] or any(c[2] for c in content_cells)
+            highlight = lbl_info[3] or any(c[3] for c in content_cells)
+            bold = any(c[4] for c in content_cells)
+
+            prefix = f"*{letter}. " if has_star else f"{letter}. "
+            full_line = f"{prefix}{opt_text}"
+            spans: list[_StyledSpan] = []
+            if underline or font_color or highlight or bold:
+                spans.append(
+                    _StyledSpan(
+                        start=0,
+                        end=len(full_line),
+                        underline=underline,
+                        font_color=font_color,
+                        highlight=highlight,
+                        bold=bold,
+                    )
+                )
+            out_blocks.append(("line", _LineBlock(text=full_line, spans=spans)))
+            continue
+
+        # Non-option row: could be chapter/section header, inline answer/explanation, or question stem
+        row_text = " ".join(c[0] for c in r_cells if c[0]).strip()
+        if not row_text:
+            continue
+
+        if INLINE_ANSWER_RE.match(row_text) or INLINE_EXPLANATION_RE.match(row_text):
+            out_blocks.append(("line", _LineBlock(text=row_text)))
+            continue
+
+        if SECTION_HEADER_RE.match(row_text) or (
+            _TABLE_CHAPTER_RE.match(row_text)
+            and idx + 1 < len(logical_rows)
+            and option_row_flags[idx + 1] is None
+        ):
+            out_blocks.append(("line", _LineBlock(text=row_text)))
+            continue
+
+        # Question stem row: keep existing numbering if present, else auto-number 'Câu {q_num}.'
+        if QUESTION_START_RE.match(row_text) or NUMERIC_QUESTION_START_RE.match(row_text):
+            out_blocks.append(("line", _LineBlock(text=row_text)))
+        else:
+            out_blocks.append(("line", _LineBlock(text=f"Câu {q_num}. {row_text}")))
+            q_num += 1
+
+    return out_blocks, q_num
+
+
 def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
     """Extract styled line blocks and tables in exact document order from a .docx payload."""
     doc = Document(BytesIO(data))
     blocks: list[tuple[str, object]] = []
+    table_q_counter = 1
     for child in doc.element.body:
         if isinstance(child, CT_P):
             para = Paragraph(child, doc)
@@ -215,10 +432,14 @@ def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
                 blocks.append(("line", line_block))
         elif isinstance(child, CT_Tbl):
             table = Table(child, doc)
-            rows: list[list[str]] = []
-            for row in table.rows:
-                rows.append([cell.text.strip() for cell in row.cells])
-            blocks.append(("table", rows))
+            q_blocks, table_q_counter = _extract_question_table_blocks(table, table_q_counter)
+            if q_blocks is not None:
+                blocks.extend(q_blocks)
+            else:
+                rows: list[list[str]] = []
+                for row in table.rows:
+                    rows.append([cell.text.strip() for cell in row.cells])
+                blocks.append(("table", rows))
     return blocks
 
 
@@ -337,10 +558,75 @@ def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
         doc.close()
 
 
+_RAW_TD_TAG_RE = re.compile(r"<td\b[^>]*/>|<td\b[^>]*>|</td>", re.IGNORECASE)
+_TEXT_TABLE_OPTION_LINE_RE = re.compile(
+    r"^(?:\|\s*)?(?P<star>\*)?\s*(?:Lựa\s*chọn|Phương\s*án|Option|Choice)\s*(?P<key>[1-6A-Fa-f])\s*[\.\)\:\-]?\s*(?:\||\t)\s*(?P<rest>.+?)\s*\|?$",
+    re.IGNORECASE,
+)
+
+
 def _extract_text_blocks(text: str) -> list[tuple[str, object]]:
-    """Convert raw plain text into unstyled _LineBlock blocks."""
+    """Convert raw plain text into unstyled _LineBlock blocks, supporting pasted 'Lựa chọn 1..4' tables."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    return [("line", _LineBlock(text=line)) for line in normalized.split("\n")]
+    raw_lines = normalized.split("\n")
+
+    # Detect pasted LMS/Word table quiz format ('Lựa chọn 1 | ...' or 'Lựa chọn 1\t...')
+    cleaned_probe = [_RAW_TD_TAG_RE.sub("", ln).strip() for ln in raw_lines]
+    opt_line_hits = sum(1 for ln in cleaned_probe if _TEXT_TABLE_OPTION_LINE_RE.match(ln))
+    if opt_line_hits >= 2:
+        blocks: list[tuple[str, object]] = []
+        q_num = 1
+        for idx, raw_ln in enumerate(cleaned_probe):
+            if not raw_ln:
+                continue
+            opt_m = _TEXT_TABLE_OPTION_LINE_RE.match(raw_ln)
+            if opt_m:
+                raw_key = opt_m.group("key").upper()
+                letter = _NUM_TO_LETTER.get(raw_key, raw_key)
+                # Strip trailing empty pipe cells
+                rest_cells = [c.strip() for c in opt_m.group("rest").split("|") if c.strip()]
+                opt_text = " ".join(rest_cells).strip()
+                has_star = bool(opt_m.group("star"))
+                if opt_text.startswith("*"):
+                    has_star = True
+                    opt_text = opt_text[1:].strip()
+                prefix = f"*{letter}. " if has_star else f"{letter}. "
+                blocks.append(("line", _LineBlock(text=f"{prefix}{opt_text}")))
+                continue
+
+            # Strip pipe table wrapper and empty cells
+            if "|" in raw_ln:
+                cells = [c.strip() for c in raw_ln.strip("|").split("|") if c.strip()]
+                if not cells or all(re.match(r"^[:\-]+$", c) for c in cells):
+                    continue
+                row_text = " ".join(cells)
+            else:
+                row_text = raw_ln
+
+            if INLINE_ANSWER_RE.match(row_text) or INLINE_EXPLANATION_RE.match(row_text):
+                blocks.append(("line", _LineBlock(text=row_text)))
+                continue
+
+            if SECTION_HEADER_RE.match(row_text) or _TABLE_CHAPTER_RE.match(row_text):
+                # Check if next non-empty line is an option row; if not, keep as chapter/header
+                next_is_opt = False
+                for nxt in cleaned_probe[idx + 1 :]:
+                    if not nxt:
+                        continue
+                    next_is_opt = bool(_TEXT_TABLE_OPTION_LINE_RE.match(nxt))
+                    break
+                if not next_is_opt:
+                    blocks.append(("line", _LineBlock(text=row_text)))
+                    continue
+
+            if QUESTION_START_RE.match(row_text) or NUMERIC_QUESTION_START_RE.match(row_text):
+                blocks.append(("line", _LineBlock(text=row_text)))
+            else:
+                blocks.append(("line", _LineBlock(text=f"Câu {q_num}. {row_text}")))
+                q_num += 1
+        return blocks
+
+    return [("line", _LineBlock(text=line)) for line in raw_lines]
 
 
 def _parse_answer_cell_value(raw_cell: str) -> list[str]:
@@ -653,6 +939,65 @@ def _finalize_section(section: _SectionBuffer) -> ParsedExam:
     )
 
 
+def _finalize_section_for_preview(section: _SectionBuffer) -> ParsedPreviewExam:
+    """Build non-persisting preview items, keeping questions that need user review."""
+    description = "\n".join(line for line in section.description_lines if line).strip() or None
+    preview_questions: list[ParsedPreviewQuestion] = []
+    warnings: list[str] = []
+    review_count = 0
+
+    for idx, draft in enumerate(section.drafts, start=1):
+        content = "\n".join(draft.content_lines).strip()
+        options = dict(draft.options)
+        raw_answers = _resolve_draft_answers(draft, section) or []
+        exp_lines = section.explanations_map.get(draft.q_num, [])
+        explanation = "\n".join(exp_lines).strip() or None
+
+        needs_review = False
+        warning_reason: Optional[str] = None
+        valid_answers = [ans for ans in raw_answers if ans in options]
+
+        if not content or len(options) < 2:
+            needs_review = True
+            warning_reason = "Thiếu nội dung hoặc có ít hơn 2 phương án trả lời."
+            warnings.append(f"Câu {draft.q_num}: {warning_reason}")
+        elif not raw_answers:
+            needs_review = True
+            warning_reason = "Chưa nhận diện được đáp án đúng (vui lòng tick chọn đáp án đúng)."
+            warnings.append(f"Câu {draft.q_num}: {warning_reason}")
+        elif len(valid_answers) != len(raw_answers):
+            needs_review = True
+            warning_reason = (
+                f"Đáp án ({', '.join(raw_answers)}) không khớp phương án ({', '.join(options.keys())})."
+            )
+            warnings.append(f"Câu {draft.q_num}: {warning_reason}")
+
+        if needs_review:
+            review_count += 1
+
+        q_type: Literal["single", "multiple"] = "multiple" if len(valid_answers) >= 2 else "single"
+        preview_questions.append(
+            ParsedPreviewQuestion(
+                order_index=idx,
+                content=content or f"(Câu {draft.q_num} chưa có nội dung)",
+                options=options,
+                question_type=q_type,
+                correct_answers=valid_answers,
+                explanation=explanation,
+                needs_review=needs_review,
+                warning_reason=warning_reason,
+            )
+        )
+
+    return ParsedPreviewExam(
+        title=section.title,
+        description=description,
+        questions=preview_questions,
+        warnings=warnings,
+        review_count=review_count,
+    )
+
+
 def _merge_flags(target: _OptionStyleFlags, incoming: _OptionStyleFlags) -> None:
     target.underline = target.underline or incoming.underline
     target.font_color = target.font_color or incoming.font_color
@@ -859,6 +1204,168 @@ def _parse_blocks(
     return parsed_exams
 
 
+def _parse_blocks_preview(
+    blocks: list[tuple[str, object]],
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+    join_soft_wraps: bool = False,
+) -> list[ParsedPreviewExam]:
+    """Parse blocks into preview exam sections keeping questions flagged with needs_review."""
+    # Reuse the exact same section-building pipeline by capturing finalized sections
+    sections: list[_SectionBuffer] = []
+    current: Optional[_SectionBuffer] = None
+    fallback_title = (custom_title or default_title or "").strip() or "Đề thi tải lên"
+    detected_h1_title: Optional[str] = None
+
+    for kind, payload in blocks:
+        if kind == "table":
+            rows = payload  # type: ignore[assignment]
+            if current is None:
+                continue
+            if current.drafts:
+                current.zone = "answers"
+                _parse_answer_table_rows(rows, current.answers_map)  # type: ignore[arg-type]
+            continue
+
+        line_block: _LineBlock = payload  # type: ignore[assignment]
+        raw_line = line_block.text
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if MD_SEPARATOR_RE.match(stripped) or RULE_NOTE_RE.match(stripped):
+            continue
+
+        heading_match = MD_HEADING_RE.match(stripped)
+        cleaned_structural = _strip_md_inline(heading_match.group(2) if heading_match else stripped)
+
+        if SECTION_HEADER_RE.match(cleaned_structural):
+            current = _SectionBuffer(title=cleaned_structural)
+            sections.append(current)
+            continue
+
+        if current is not None and current.zone == "questions" and current.drafts:
+            inline_match = INLINE_ANSWER_RE.match(cleaned_structural)
+            if inline_match:
+                raw_inline = inline_match.group(1).strip()
+                inline_tokens = normalize_answer_tokens(raw_inline)
+                if not inline_tokens:
+                    lead_opt = re.match(r"^([A-Fa-f])(?:\s*[\.\)\:\-\(]|\s|$)", raw_inline)
+                    if lead_opt:
+                        inline_tokens = [lead_opt.group(1).upper()]
+                if inline_tokens:
+                    current.drafts[-1].inline_answers.extend(inline_tokens)
+                    continue
+
+            inline_exp_match = INLINE_EXPLANATION_RE.match(cleaned_structural)
+            if inline_exp_match and current.drafts[-1].options:
+                exp_text = inline_exp_match.group(1).strip()
+                if exp_text:
+                    current.explanations_map.setdefault(current.drafts[-1].q_num, []).append(exp_text)
+                continue
+
+        if EXPLANATION_HEADER_RE.match(cleaned_structural):
+            if current is not None:
+                current.zone = "explanations"
+                current.current_exp_qnum = None
+            continue
+
+        if ANSWER_HEADER_RE.match(cleaned_structural):
+            if current is not None:
+                current.zone = "answers"
+            continue
+
+        if current is not None and current.drafts and GLUED_ANSWER_TABLE_START_RE.match(cleaned_structural):
+            current.zone = "answers"
+            _parse_answer_text_line(raw_line, current.answers_map)
+            continue
+
+        if current is not None and current.zone == "explanations":
+            exp_match = EXPLANATION_ITEM_RE.match(cleaned_structural)
+            if exp_match:
+                q_num = int(exp_match.group(1))
+                note = exp_match.group(2).strip()
+                current.current_exp_qnum = q_num
+                current.explanations_map.setdefault(q_num, []).append(note)
+            elif current.current_exp_qnum is not None:
+                current.explanations_map[current.current_exp_qnum].append(cleaned_structural)
+            continue
+
+        if current is not None and current.zone == "answers":
+            _parse_answer_text_line(raw_line, current.answers_map)
+            continue
+
+        q_start = _match_question_start(cleaned_structural, current)
+        if q_start is not None:
+            q_num, q_first_line = q_start
+            if current is None:
+                initial_title = (
+                    custom_title.strip()
+                    if custom_title and custom_title.strip()
+                    else (detected_h1_title or fallback_title)
+                )
+                current = _SectionBuffer(title=initial_title, zone="questions")
+                sections.append(current)
+            current.zone = "questions"
+            draft = _DraftQuestion(q_num=q_num)
+            if q_first_line:
+                draft.content_lines.append(q_first_line)
+            current.drafts.append(draft)
+            continue
+
+        if heading_match:
+            if current is None:
+                if heading_match.group(1) == "#":
+                    if detected_h1_title is None:
+                        detected_h1_title = cleaned_structural
+                elif detected_h1_title is None and len(heading_match.group(1)) <= 3:
+                    detected_h1_title = cleaned_structural
+            continue
+
+        if current is None:
+            continue
+
+        if current.zone == "description":
+            current.description_lines.append(stripped)
+            continue
+
+        if current.drafts:
+            active_draft = current.drafts[-1]
+            option_pairs = _parse_option_segments(line_block)
+            if option_pairs:
+                for opt_key, opt_text, has_star, has_bullet_star, style_flags in option_pairs:
+                    active_draft.options[opt_key] = opt_text
+                    active_draft.option_styles[opt_key] = style_flags
+                    active_draft.last_option_key = opt_key
+                    if has_star and opt_key not in active_draft.star_answers:
+                        active_draft.star_answers.append(opt_key)
+                    if has_bullet_star and opt_key not in active_draft.bullet_star_answers:
+                        active_draft.bullet_star_answers.append(opt_key)
+            elif active_draft.options and active_draft.last_option_key:
+                last_key = active_draft.last_option_key
+                sep = " " if join_soft_wraps else "\n"
+                active_draft.options[last_key] += f"{sep}{stripped}"
+                cont_flags = _collect_span_flags(
+                    line_block,
+                    seg_start=0,
+                    seg_end=len(raw_line),
+                    content_start=0,
+                )
+                _merge_flags(active_draft.option_styles[last_key], cont_flags)
+            else:
+                if join_soft_wraps and active_draft.content_lines:
+                    active_draft.content_lines[-1] = f"{active_draft.content_lines[-1]} {stripped}".strip()
+                else:
+                    active_draft.content_lines.append(raw_line.rstrip())
+
+    preview_exams = [_finalize_section_for_preview(sec) for sec in sections]
+    if len(preview_exams) == 1:
+        if custom_title and custom_title.strip():
+            preview_exams[0].title = custom_title.strip()
+        elif detected_h1_title and preview_exams[0].title == fallback_title:
+            preview_exams[0].title = detected_h1_title
+    return preview_exams
+
+
 def parse_docx_bytes(
     data: bytes,
     default_title: Optional[str] = None,
@@ -892,3 +1399,35 @@ def parse_text(
     """Parse raw plain text (.txt, Markdown, or pasted input) into ParsedExam objects."""
     blocks = _extract_text_blocks(text)
     return _parse_blocks(blocks, default_title=default_title, custom_title=custom_title)
+
+
+def parse_docx_bytes_preview(
+    data: bytes,
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+) -> list[ParsedPreviewExam]:
+    blocks = _extract_docx_blocks(data)
+    return _parse_blocks_preview(blocks, default_title=default_title, custom_title=custom_title)
+
+
+def parse_pdf_bytes_preview(
+    data: bytes,
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+) -> list[ParsedPreviewExam]:
+    blocks = _extract_pdf_blocks(data)
+    return _parse_blocks_preview(
+        blocks,
+        default_title=default_title,
+        custom_title=custom_title,
+        join_soft_wraps=True,
+    )
+
+
+def parse_text_preview(
+    text: str,
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+) -> list[ParsedPreviewExam]:
+    blocks = _extract_text_blocks(text)
+    return _parse_blocks_preview(blocks, default_title=default_title, custom_title=custom_title)
