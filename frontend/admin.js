@@ -49,6 +49,49 @@
     }
   }
 
+  const CURRENCY_SENTINEL = "\uE001";
+  function renderMathInElementSafe(targetEl) {
+    if (!targetEl || typeof window.renderMathInElement !== "function") return;
+    try {
+      const walker = document.createTreeWalker(targetEl, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        const parentTag = (node.parentElement && node.parentElement.tagName) || "";
+        if (!/^(SCRIPT|STYLE|TEXTAREA|CODE|PRE|NOSCRIPT)$/i.test(parentTag)) {
+          const orig = node.nodeValue || "";
+          if (orig.includes("$")) {
+            node.nodeValue = orig
+              .replace(/(\d[\d.,]*)\$(?!\S*[a-zA-Z\\^_=+\-*/()])/g, `$1${CURRENCY_SENTINEL}`)
+              .replace(/(^|[\s(])\$(\d[\d.,]*)(?=\s|[.,;:!?)]|$)/g, `$1${CURRENCY_SENTINEL}$2`);
+          }
+        }
+        node = walker.nextNode();
+      }
+      window.renderMathInElement(targetEl, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "$", right: "$", display: false },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "\\[", right: "\\]", display: true },
+        ],
+        throwOnError: false,
+        strict: "ignore",
+        ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
+      });
+    } catch (_) {
+      // ignore
+    } finally {
+      const w2 = document.createTreeWalker(targetEl, NodeFilter.SHOW_TEXT);
+      let n2 = w2.nextNode();
+      while (n2) {
+        if (n2.nodeValue && n2.nodeValue.includes(CURRENCY_SENTINEL)) {
+          n2.nodeValue = n2.nodeValue.split(CURRENCY_SENTINEL).join("$");
+        }
+        n2 = w2.nextNode();
+      }
+    }
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const box = $("admin-toast");
@@ -672,20 +715,55 @@
       });
       card.appendChild(optsWrap);
 
-      // Explanation
+      // Explanation + Admin force-regenerate AI button
       const eId = `ed-q-exp-${q.id}`;
-      const eWrap = el("div", "space-y-1");
+      const eWrap = el("div", "space-y-1.5");
+      const eHead = el("div", "flex items-center justify-between gap-2 flex-wrap");
       const eLbl = el("label", "block text-xs font-semibold text-slate-700", "Giải thích (tùy chọn)");
       eLbl.setAttribute("for", eId);
+      const regenAiBtn = el(
+        "button",
+        "px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold transition-colors",
+        "Tạo lại giải thích AI"
+      );
+      regenAiBtn.type = "button";
+      eHead.appendChild(eLbl);
+      eHead.appendChild(regenAiBtn);
+
       const eArea = document.createElement("textarea");
       eArea.id = eId;
       eArea.rows = 2;
       eArea.value = q.explanation || "";
       eArea.placeholder = "Giải thích đáp án nếu có...";
       eArea.className = "w-full px-3 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600";
-      eWrap.appendChild(eLbl);
+      eWrap.appendChild(eHead);
       eWrap.appendChild(eArea);
       card.appendChild(eWrap);
+
+      regenAiBtn.addEventListener("click", async () => {
+        statusMsg.classList.add("hidden");
+        regenAiBtn.disabled = true;
+        regenAiBtn.textContent = "Đang tạo lại bằng AI...";
+        try {
+          const resAi = await adminFetch(`/api/questions/${q.id}/explain`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ force: true }),
+          });
+          eArea.value = resAi.explanation || "";
+          q.explanation = resAi.explanation || null;
+          statusMsg.className = "rounded-xl p-2.5 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold";
+          statusMsg.textContent = "Đã tạo lại giải thích bằng AI và lưu vào cơ sở dữ liệu!";
+          statusMsg.classList.remove("hidden");
+        } catch (err) {
+          statusMsg.className = "rounded-xl p-2.5 text-xs bg-rose-50 border border-rose-200 text-rose-800";
+          statusMsg.textContent = err.message;
+          statusMsg.classList.remove("hidden");
+        } finally {
+          regenAiBtn.disabled = false;
+          regenAiBtn.textContent = "Tạo lại giải thích AI";
+        }
+      });
 
       const statusMsg = el("div", "hidden rounded-xl p-2.5 text-xs");
       card.appendChild(statusMsg);
@@ -759,6 +837,7 @@
 
       container.appendChild(card);
     });
+    renderMathInElementSafe(container);
   }
 
   function confirmDeleteExam(examId, examTitle) {
@@ -1158,6 +1237,7 @@
 
       container.appendChild(card);
     });
+    renderMathInElementSafe(container);
   }
 
   async function exportExamFromAdmin(examId, fmt, includeAnswers) {
