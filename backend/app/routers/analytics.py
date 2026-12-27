@@ -98,6 +98,7 @@ class AdminExamItem(BaseModel):
     description: Optional[str] = None
     subject: Optional[str] = None
     tags: Optional[str] = None
+    visibility: str = "public"
     total_questions: int
     owner_id: Optional[int] = None
     owner_name: Optional[str] = None
@@ -219,6 +220,7 @@ def admin_list_exams(
             description=e.description,
             subject=e.subject,
             tags=e.tags,
+            visibility=(e.visibility or "public"),
             total_questions=e.total_questions,
             owner_id=e.owner_id,
             owner_name=(e.owner.full_name if e.owner else None),

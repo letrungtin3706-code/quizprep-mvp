@@ -360,7 +360,23 @@
       // Title
       const tdTitle = el("td", "py-3.5 px-4 max-w-xs");
       tdTitle.appendChild(el("p", "font-bold text-slate-900 break-anywhere", exam.title));
-      tdTitle.appendChild(el("p", "text-[11px] font-code text-slate-400", `ID #${exam.id}`));
+      const metaRow = el("div", "flex items-center gap-1.5 flex-wrap mt-0.5");
+      metaRow.appendChild(el("span", "text-[11px] font-code text-slate-400", `ID #${exam.id}`));
+      const vis = exam.visibility || "public";
+      if (vis === "unlisted") {
+        metaRow.appendChild(
+          el("span", "px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200", "Chỉ có link")
+        );
+      } else if (vis === "private") {
+        metaRow.appendChild(
+          el("span", "px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-300", "Riêng tư")
+        );
+      } else {
+        metaRow.appendChild(
+          el("span", "px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200", "Công khai")
+        );
+      }
+      tdTitle.appendChild(metaRow);
       tr.appendChild(tdTitle);
 
       // Subject / Tags
@@ -455,9 +471,11 @@
     const title = $("admin-upload-title").value.trim();
     const subject = $("admin-upload-subject").value.trim();
     const tags = $("admin-upload-tags").value.trim();
+    const visibility = $("admin-upload-visibility").value || "public";
     if (title) formData.append("title", title);
     if (subject) formData.append("subject", subject);
     if (tags) formData.append("tags", tags);
+    formData.append("visibility", visibility);
 
     if (state.uploadMode === "file") {
       if (!state.selectedFile) {
@@ -529,6 +547,7 @@
       $("editor-title").value = detail.title || "";
       $("editor-subject").value = detail.subject || "";
       $("editor-tags").value = detail.tags || "";
+      $("editor-visibility").value = detail.visibility || "public";
       $("editor-desc").value = detail.description || "";
       renderEditorQuestions(detail.questions || []);
     } catch (err) {
@@ -554,10 +573,12 @@
           title: $("editor-title").value.trim(),
           subject: $("editor-subject").value.trim() || null,
           tags: $("editor-tags").value.trim() || null,
+          visibility: $("editor-visibility").value || "public",
           description: $("editor-desc").value.trim() || null,
         }),
       });
       state.editingExam.title = updated.title;
+      state.editingExam.visibility = updated.visibility;
       st.className = "rounded-xl p-2.5 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold";
       st.textContent = "Đã cập nhật thông tin bộ đề!";
       st.classList.remove("hidden");

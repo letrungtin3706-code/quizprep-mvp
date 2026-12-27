@@ -4,12 +4,28 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.auth_utils import ADMIN_ACTOR, get_optional_current_user, require_admin_or_user
+from app.auth_utils import (
+    ADMIN_ACTOR,
+    get_optional_actor,
+    get_optional_current_user,
+    require_admin_or_user,
+)
 from app.database import get_db
 from app.models import Attempt, Exam, Question, User
-from app.parser import ParsedExam, parse_docx_bytes, parse_pdf_bytes, parse_text
+from app.parser import (
+    ParsedExam,
+    ParsedPreviewExam,
+    ParsedQuestion,
+    parse_docx_bytes,
+    parse_docx_bytes_preview,
+    parse_pdf_bytes,
+    parse_pdf_bytes_preview,
+    parse_text,
+    parse_text_preview,
+)
 from app.schemas import (
     AttemptResultResponse,
     CheckAnswerRequest,
@@ -20,7 +36,11 @@ from app.schemas import (
     ExamSummary,
     ExamUpdateRequest,
     ExamUploadResponse,
+    FromPreviewExamRequest,
     MessageResponse,
+    ParsePreviewPart,
+    ParsePreviewResponse,
+    PreviewQuestionItem,
     QuestionResultDetail,
     QuestionUpdateRequest,
     StudyQuestionItem,
@@ -118,15 +138,63 @@ def _normalize_tags(value: Optional[str]) -> Optional[str]:
     return ", ".join(parts) if parts else None
 
 
+VALID_VISIBILITIES = {"public", "unlisted", "private"}
+
+
+def _normalize_visibility(value: Optional[str], actor: object) -> str:
+    vis = (value or "public").strip().lower()
+    if vis not in VALID_VISIBILITIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Chế độ hiển thị không hợp lệ (chỉ chấp nhận public, unlisted hoặc private).",
+        )
+    is_admin = actor is ADMIN_ACTOR or getattr(actor, "is_admin", False) is True
+    if vis == "private" and not is_admin and not isinstance(actor, User):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng đăng nhập để tạo bộ đề ở chế độ Riêng tư (private).",
+        )
+    return vis
+
+
+def _assert_can_view_exam(exam: Exam, actor: object) -> None:
+    """Allow public & unlisted for everyone; restrict private to owner_id or Admin (403)."""
+    vis = (exam.visibility or "public").strip().lower()
+    if vis != "private":
+        return
+    if actor is ADMIN_ACTOR or getattr(actor, "is_admin", False) is True:
+        return
+    if isinstance(actor, User) and exam.owner_id is not None and exam.owner_id == actor.id:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Bộ đề này đang ở chế độ Riêng tư. Bạn không có quyền truy cập.",
+    )
+
+
 @router.get("/exams", response_model=list[ExamSummary])
 def list_exams(
     q: Optional[str] = Query(default=None, description="Tìm kiếm theo tên bộ đề"),
     subject: Optional[str] = Query(default=None, description="Lọc theo môn học"),
     tag: Optional[str] = Query(default=None, description="Lọc theo tag"),
+    mine: bool = Query(default=False, description="Chỉ lấy các bộ đề do tôi tạo"),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get all available exams with optional title, subject, and tag filters."""
+    """Get public exams plus any private/unlisted exams owned by the logged-in user."""
     query = db.query(Exam)
+    if mine is True:
+        if not isinstance(current_user, User):
+            return []
+        query = query.filter(Exam.owner_id == current_user.id)
+    else:
+        if isinstance(current_user, User):
+            query = query.filter(
+                or_(Exam.visibility == "public", Exam.owner_id == current_user.id)
+            )
+        else:
+            query = query.filter(Exam.visibility == "public")
+
     if q and q.strip():
         query = query.filter(Exam.title.ilike(f"%{q.strip()}%"))
     if subject and subject.strip():
@@ -143,6 +211,227 @@ def list_exams(
     return exams
 
 
+@router.post("/exams/parse-preview", response_model=ParsePreviewResponse)
+async def parse_exam_preview(
+    file: Optional[UploadFile] = File(default=None),
+    raw_text: Optional[str] = Form(default=None),
+    title: Optional[str] = Form(default=None),
+):
+    """Parse an uploaded file or pasted text for interactive preview WITHOUT saving to DB."""
+    has_file = file is not None and bool(file.filename)
+    has_text = raw_text is not None and bool(raw_text.strip())
+
+    if not has_file and not has_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng tải lên file (.pdf, .docx, .txt) hoặc dán nội dung đề cương.",
+        )
+
+    preview_sections: list[ParsedPreviewExam] = []
+    if has_file:
+        assert file is not None and file.filename is not None
+        ext = Path(file.filename).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Định dạng file không hợp lệ. Hệ thống chỉ hỗ trợ file .pdf, .docx hoặc .txt.",
+            )
+
+        content_bytes = await file.read()
+        if len(content_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Dung lượng file vượt quá giới hạn tối đa 2MB.",
+            )
+        if len(content_bytes) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="File tải lên rỗng. Vui lòng kiểm tra lại nội dung đề cương.",
+            )
+
+        custom_title = title.strip() if title and title.strip() else None
+        fallback_title = custom_title or Path(file.filename).stem
+        if ext == ".docx":
+            try:
+                preview_sections = parse_docx_bytes_preview(
+                    content_bytes,
+                    default_title=fallback_title,
+                    custom_title=custom_title,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Không thể đọc file .docx: {exc}",
+                ) from exc
+        elif ext == ".pdf":
+            try:
+                preview_sections = parse_pdf_bytes_preview(
+                    content_bytes,
+                    default_title=fallback_title,
+                    custom_title=custom_title,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Không thể đọc file .pdf: {exc}",
+                ) from exc
+        else:
+            decoded = _decode_text_bytes(content_bytes)
+            preview_sections = parse_text_preview(
+                decoded,
+                default_title=fallback_title,
+                custom_title=custom_title,
+            )
+    else:
+        assert raw_text is not None
+        if len(raw_text.encode("utf-8")) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Nội dung văn bản vượt quá giới hạn tối đa 2MB.",
+            )
+        custom_title = title.strip() if title and title.strip() else None
+        fallback_title = custom_title or "Đề thi dán trực tiếp"
+        preview_sections = parse_text_preview(
+            raw_text,
+            default_title=fallback_title,
+            custom_title=custom_title,
+        )
+
+    non_empty_parts = [sec for sec in preview_sections if len(sec.questions) > 0]
+    if not non_empty_parts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Không nhận diện được câu hỏi nào trong tài liệu. "
+                "Vui lòng kiểm tra định dạng: 'Câu 1. ...' và phương án 'A. ...', 'B. ...'."
+            ),
+        )
+
+    parts_out: list[ParsePreviewPart] = []
+    flat_questions: list[PreviewQuestionItem] = []
+    all_warnings: list[str] = []
+    total_review = 0
+    multi = len(non_empty_parts) > 1
+
+    for sec in non_empty_parts:
+        q_items = [
+            PreviewQuestionItem(
+                order_index=q.order_index,
+                content=q.content,
+                options=q.options,
+                question_type=q.question_type,
+                correct_answers=q.correct_answers,
+                explanation=q.explanation,
+                needs_review=q.needs_review,
+                warning_reason=q.warning_reason,
+            )
+            for q in sec.questions
+        ]
+        parts_out.append(
+            ParsePreviewPart(
+                title=sec.title,
+                description=sec.description,
+                questions=q_items,
+                warnings=sec.warnings,
+                review_count=sec.review_count,
+            )
+        )
+        for q_item in q_items:
+            flat_questions.append(
+                PreviewQuestionItem(
+                    order_index=len(flat_questions) + 1,
+                    content=q_item.content,
+                    options=q_item.options,
+                    question_type=q_item.question_type,
+                    correct_answers=q_item.correct_answers,
+                    explanation=q_item.explanation,
+                    needs_review=q_item.needs_review,
+                    warning_reason=q_item.warning_reason,
+                )
+            )
+        total_review += sec.review_count
+        if multi:
+            all_warnings.extend([f"[{sec.title}] {w}" for w in sec.warnings])
+        else:
+            all_warnings.extend(sec.warnings)
+
+    suggested_title = (
+        title.strip() if title and title.strip() else non_empty_parts[0].title
+    )
+    return ParsePreviewResponse(
+        suggested_title=suggested_title,
+        parts=parts_out,
+        questions=flat_questions,
+        warnings=all_warnings,
+        total_questions=len(flat_questions),
+        review_count=total_review,
+    )
+
+
+@router.post("/exams/from-preview", response_model=ExamUploadResponse, status_code=status.HTTP_201_CREATED)
+def create_exam_from_preview(
+    payload: FromPreviewExamRequest,
+    actor: object = Depends(get_optional_actor),
+    db: Session = Depends(get_db),
+):
+    """Persist a user-reviewed exam directly from the Parser Preview editor."""
+    visibility = _normalize_visibility(payload.visibility, actor)
+    owner_id = actor.id if isinstance(actor, User) else None
+
+    parsed_questions: list[ParsedQuestion] = []
+    for idx, q in enumerate(payload.questions, start=1):
+        missing_ans = [a for a in q.correct_answers if a not in q.options]
+        if missing_ans:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Câu {idx}: đáp án đúng ({', '.join(missing_ans)}) không tồn tại trong các phương án.",
+            )
+        parsed_questions.append(
+            ParsedQuestion(
+                order_index=idx,
+                content=q.content,
+                options_json=q.options,
+                question_type="multiple" if len(q.correct_answers) >= 2 else "single",
+                correct_answers_json=q.correct_answers,
+                explanation=_normalize_optional_text(q.explanation),
+            )
+        )
+
+    parsed_exam = ParsedExam(
+        title=payload.title,
+        description=_normalize_optional_text(payload.description),
+        questions=parsed_questions,
+        warnings=[],
+    )
+    created = save_parsed_exams(
+        db,
+        [parsed_exam],
+        subject=_normalize_optional_text(payload.subject),
+        tags=_normalize_tags(payload.tags),
+        owner_id=owner_id,
+        visibility=visibility,
+    )[0]
+
+    item = UploadedExamItem(
+        exam_id=created.id,
+        title=created.title,
+        description=created.description,
+        subject=created.subject,
+        tags=created.tags,
+        owner_id=created.owner_id,
+        visibility=created.visibility,  # type: ignore[arg-type]
+        total_questions=created.total_questions,
+        warnings=[],
+    )
+    return ExamUploadResponse(
+        exam_id=created.id,
+        title=created.title,
+        total_questions=created.total_questions,
+        warnings=[],
+        exams=[item],
+    )
+
+
 @router.post("/exams/upload", response_model=ExamUploadResponse, status_code=status.HTTP_201_CREATED)
 async def upload_exam(
     file: Optional[UploadFile] = File(default=None),
@@ -150,7 +439,9 @@ async def upload_exam(
     title: Optional[str] = Form(default=None),
     subject: Optional[str] = Form(default=None),
     tags: Optional[str] = Form(default=None),
+    visibility: Optional[str] = Form(default="public"),
     current_user: Optional[User] = Depends(get_optional_current_user),
+    actor: object = Depends(get_optional_actor),
     db: Session = Depends(get_db),
 ):
     """Upload a .docx/.txt file or paste raw text to parse into one or more exams."""
@@ -246,6 +537,8 @@ async def upload_exam(
 
     clean_subject = _normalize_optional_text(subject)
     clean_tags = _normalize_tags(tags)
+    resolved_actor = current_user if isinstance(current_user, User) else actor
+    clean_visibility = _normalize_visibility(visibility, resolved_actor)
     owner_id = current_user.id if isinstance(current_user, User) else None
     created_exams = save_parsed_exams(
         db,
@@ -253,6 +546,7 @@ async def upload_exam(
         subject=clean_subject,
         tags=clean_tags,
         owner_id=owner_id,
+        visibility=clean_visibility,
     )
     all_warnings: list[str] = []
     exam_items: list[UploadedExamItem] = []
@@ -272,6 +566,7 @@ async def upload_exam(
                 subject=exam_obj.subject,
                 tags=exam_obj.tags,
                 owner_id=exam_obj.owner_id,
+                visibility=exam_obj.visibility,  # type: ignore[arg-type]
                 total_questions=exam_obj.total_questions,
                 warnings=sec.warnings,
             )
@@ -288,7 +583,11 @@ async def upload_exam(
 
 
 @router.get("/exams/{exam_id}", response_model=ExamDetailResponse)
-def get_exam_detail(exam_id: int, db: Session = Depends(get_db)):
+def get_exam_detail(
+    exam_id: int,
+    actor: object = Depends(get_optional_actor),
+    db: Session = Depends(get_db),
+):
     """Get exam metadata and questions WITHOUT correct_answers_json (NFR-03)."""
     exam = (
         db.query(Exam)
@@ -298,6 +597,7 @@ def get_exam_detail(exam_id: int, db: Session = Depends(get_db)):
     )
     if exam is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy bộ đề thi.")
+    _assert_can_view_exam(exam, actor)
     return exam
 
 
@@ -306,6 +606,7 @@ def submit_exam(
     exam_id: int,
     payload: ExamSubmitRequest,
     current_user: Optional[User] = Depends(get_optional_current_user),
+    actor: object = Depends(get_optional_actor),
     db: Session = Depends(get_db),
 ):
     """Grade exam answers on the backend per BRule-02 and persist the attempt."""
@@ -317,6 +618,8 @@ def submit_exam(
     )
     if exam is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy bộ đề thi.")
+    resolved_actor = current_user if isinstance(current_user, User) else actor
+    _assert_can_view_exam(exam, resolved_actor)
 
     questions: list[Question] = sorted(exam.questions, key=lambda q: q.order_index)
     target_question_ids: Optional[list[int]] = None
@@ -387,11 +690,13 @@ def get_attempt_detail(attempt_id: int, db: Session = Depends(get_db)):
 def check_single_answer(
     exam_id: int,
     payload: CheckAnswerRequest,
+    actor: object = Depends(get_optional_actor),
     db: Session = Depends(get_db),
 ):
     """Immediately verify one question's selected answers for Practice Mode."""
     question = (
         db.query(Question)
+        .options(joinedload(Question.exam))
         .filter(Question.id == payload.question_id, Question.exam_id == exam_id)
         .first()
     )
@@ -400,6 +705,8 @@ def check_single_answer(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy câu hỏi thuộc bộ đề này.",
         )
+    if question.exam is not None:
+        _assert_can_view_exam(question.exam, actor)
 
     correct_answers = sorted(
         {str(a).strip().upper() for a in (question.correct_answers_json or [])}
@@ -419,6 +726,7 @@ def get_exam_study_materials(
     exam_id: int,
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     shuffle: bool = Query(default=True),
+    actor: object = Depends(get_optional_actor),
     db: Session = Depends(get_db),
 ):
     """Return questions with correct_answers and explanation for Study Mode (Flashcard / Practice)."""
@@ -433,6 +741,7 @@ def get_exam_study_materials(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy bộ đề thi.",
         )
+    _assert_can_view_exam(exam, actor)
 
     pool = sorted(exam.questions, key=lambda q: q.order_index)
     if shuffle:
@@ -462,6 +771,7 @@ def get_exam_study_materials(
         description=exam.description,
         subject=exam.subject,
         tags=exam.tags,
+        visibility=(exam.visibility or "public"),  # type: ignore[arg-type]
         total_questions=len(exam.questions),
         study_count=len(items),
         questions=items,
@@ -505,6 +815,8 @@ def update_exam(
         exam.subject = _normalize_optional_text(payload.subject)
     if "tags" in fields_set:
         exam.tags = _normalize_tags(payload.tags)
+    if "visibility" in fields_set and payload.visibility is not None:
+        exam.visibility = _normalize_visibility(payload.visibility, _current_user)
 
     db.commit()
     db.refresh(exam)

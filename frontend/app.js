@@ -51,6 +51,7 @@
     resultFilter: "all",
     uploadMode: "file", // "file" | "text"
     selectedFile: null,
+    previewState: null, // { parts: [{ title, description, questions, warnings }], activePartIndex, filterOnlyErrors, warnings }
     modalConfirmCallback: null,
     currentView: "view-home",
   };
@@ -468,6 +469,23 @@
           )
         );
       }
+      if (exam.visibility === "unlisted") {
+        badgeRow.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200",
+            "Chỉ có link"
+          )
+        );
+      } else if (exam.visibility === "private") {
+        badgeRow.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300",
+            "Riêng tư"
+          )
+        );
+      }
       top.appendChild(badgeRow);
       top.appendChild(el("h3", "text-base font-extrabold text-slate-900 leading-snug break-anywhere", exam.title));
       top.appendChild(
@@ -622,29 +640,522 @@
 
     const submitBtn = $("btn-upload-submit");
     submitBtn.disabled = true;
-    $("upload-submit-label").textContent = "Đang bóc tách đề cương...";
+    $("upload-submit-label").textContent = "Đang phân tích đề cương...";
 
     try {
-      const res = await apiFetch("/api/exams/upload", {
+      const res = await apiFetch("/api/exams/parse-preview", {
         method: "POST",
         body: formData,
       });
 
-      await loadExams();
+      openPreviewPanel(res, customTitle, customSubject, customTags);
+    } catch (err) {
+      showUploadError(err.message);
+    } finally {
+      submitBtn.disabled = false;
+      $("upload-submit-label").textContent = "Phân tích & Xem trước";
+    }
+  }
 
-      const createdItems = Array.isArray(res.exams) && res.exams.length > 0
-        ? res.exams
-        : [{ exam_id: res.exam_id, title: res.title, total_questions: res.total_questions }];
+  // ==================== PARSER PREVIEW & QUICK EDIT (STEP 2) ====================
+  function validatePreviewQuestion(q) {
+    const content = (q.content || "").trim();
+    const cleanedOpts = {};
+    const validKeys = [];
+    Object.entries(q.options || {}).forEach(([k, v]) => {
+      const text = String(v || "").trim();
+      if (text) {
+        cleanedOpts[k] = text;
+        validKeys.push(k);
+      }
+    });
+    const validAnswers = (q.correct_answers || []).filter((k) => validKeys.includes(k));
+    q.question_type = validAnswers.length > 1 ? "multiple" : "single";
+
+    const reasons = [];
+    if (!content) reasons.push("Thiếu nội dung câu hỏi.");
+    if (validKeys.length < 2) reasons.push("Cần ít nhất 2 phương án có nội dung.");
+    if (validAnswers.length === 0) reasons.push("Chưa có đáp án đúng (hãy tích chọn ít nhất 1 phương án).");
+
+    q.needs_review = reasons.length > 0;
+    q.warning_reason = reasons.length > 0 ? reasons.join(" ") : null;
+    return !q.needs_review;
+  }
+
+  function syncPreviewVisibilityLock() {
+    const privateRadio = $("preview-vis-private");
+    const privateLabel = $("preview-vis-private-label");
+    const privateHint = $("preview-private-hint");
+    if (!privateRadio || !privateLabel || !privateHint) return;
+
+    const isLoggedIn = Boolean(state.currentUser);
+    privateRadio.disabled = !isLoggedIn;
+    if (!isLoggedIn) {
+      if (privateRadio.checked) {
+        $("preview-vis-public").checked = true;
+      }
+      privateLabel.classList.add("opacity-60", "cursor-not-allowed");
+      privateLabel.classList.remove("cursor-pointer", "hover:border-blue-400");
+      privateHint.textContent = "Cần đăng nhập để tạo bộ đề riêng tư.";
+    } else {
+      privateLabel.classList.remove("opacity-60", "cursor-not-allowed");
+      privateLabel.classList.add("cursor-pointer", "hover:border-blue-400");
+      privateHint.textContent = "Chỉ mình bạn mới thấy và làm bộ đề này.";
+    }
+  }
+
+  function getActivePreviewPart() {
+    if (!state.previewState || !state.previewState.parts.length) return null;
+    return state.previewState.parts[state.previewState.activePartIndex] || state.previewState.parts[0];
+  }
+
+  function openPreviewPanel(res, customTitle, customSubject, customTags) {
+    const rawParts = Array.isArray(res.parts) && res.parts.length > 0
+      ? res.parts
+      : [{ title: res.suggested_title || "Bộ đề mới", description: null, questions: res.questions || [], warnings: res.warnings || [] }];
+
+    let nextLocalId = 1;
+    const parts = rawParts.map((part, idx) => {
+      const partTitle =
+        rawParts.length === 1 && customTitle
+          ? customTitle
+          : part.title || res.suggested_title || `Bộ đề ${idx + 1}`;
+      const questions = (part.questions || []).map((q) => {
+        const opts = Object.assign({ A: "", B: "", C: "", D: "" }, q.options || {});
+        const item = {
+          _lid: nextLocalId++,
+          order_index: q.order_index || 0,
+          content: q.content || "",
+          options: opts,
+          question_type: q.question_type || "single",
+          correct_answers: Array.isArray(q.correct_answers) ? q.correct_answers.slice() : [],
+          explanation: q.explanation || "",
+          needs_review: Boolean(q.needs_review),
+          warning_reason: q.warning_reason || null,
+        };
+        validatePreviewQuestion(item);
+        return item;
+      });
+      return {
+        title: partTitle,
+        description: part.description || "",
+        questions,
+        warnings: Array.isArray(part.warnings) ? part.warnings.slice() : [],
+      };
+    });
+
+    state.previewState = {
+      parts,
+      activePartIndex: 0,
+      filterOnlyErrors: false,
+      warnings: Array.isArray(res.warnings) ? res.warnings.slice() : [],
+      nextLocalId,
+    };
+
+    $("preview-exam-subject").value = customSubject || "";
+    $("preview-exam-tags").value = customTags || "";
+    $("preview-vis-public").checked = true;
+    syncPreviewVisibilityLock();
+
+    $("upload-error-box").classList.add("hidden");
+    $("upload-success-box").classList.add("hidden");
+    $("preview-publish-error").classList.add("hidden");
+    $("upload-step-1").classList.add("hidden");
+    $("upload-preview-panel").classList.remove("hidden");
+
+    renderPreviewPanel();
+    const section = $("section-upload");
+    if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function closePreviewPanel() {
+    state.previewState = null;
+    $("upload-preview-panel").classList.add("hidden");
+    $("upload-step-1").classList.remove("hidden");
+    $("preview-publish-error").classList.add("hidden");
+  }
+
+  function updatePreviewStatsOnly() {
+    const part = getActivePreviewPart();
+    if (!part) return;
+    const total = part.questions.length;
+    const reviewCount = part.questions.filter((q) => q.needs_review).length;
+    $("preview-stat-total").textContent = String(total);
+    $("preview-stat-review").textContent = String(reviewCount);
+    $("preview-stat-review").className =
+      reviewCount > 0 ? "font-code text-rose-700" : "font-code text-emerald-700";
+
+    const filterBtn = $("btn-preview-filter-errors");
+    const active = Boolean(state.previewState && state.previewState.filterOnlyErrors);
+    filterBtn.setAttribute("aria-pressed", active ? "true" : "false");
+    filterBtn.textContent = active ? `Đang lọc câu lỗi (${reviewCount})` : `Chỉ hiện câu lỗi (${reviewCount})`;
+    filterBtn.className = active
+      ? "px-3 py-1.5 rounded-xl bg-rose-600 text-white border border-rose-600 text-xs font-semibold transition-colors"
+      : "px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors";
+  }
+
+  function renderPreviewPanel() {
+    if (!state.previewState) return;
+    const parts = state.previewState.parts;
+    const activePart = getActivePreviewPart();
+    if (!activePart) return;
+
+    // Multi-part tabs
+    const tabsBox = $("preview-parts-tabs");
+    clearChildren(tabsBox);
+    if (parts.length > 1) {
+      tabsBox.classList.remove("hidden");
+      parts.forEach((p, idx) => {
+        const errCnt = p.questions.filter((q) => q.needs_review).length;
+        const isActive = idx === state.previewState.activePartIndex;
+        const label = errCnt > 0
+          ? `Phần ${idx + 1}: ${p.questions.length} câu (${errCnt} lỗi)`
+          : `Phần ${idx + 1}: ${p.questions.length} câu`;
+        const btn = el(
+          "button",
+          isActive
+            ? "px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold transition-colors"
+            : "px-3.5 py-1.5 rounded-xl bg-[#F3F1EA] hover:bg-[#E8E4D9] text-slate-700 border border-[#DFDBD0] text-xs font-semibold transition-colors",
+          label
+        );
+        btn.type = "button";
+        btn.addEventListener("click", () => {
+          activePart.title = $("preview-exam-title").value.trim() || activePart.title;
+          state.previewState.activePartIndex = idx;
+          renderPreviewPanel();
+        });
+        tabsBox.appendChild(btn);
+      });
+    } else {
+      tabsBox.classList.add("hidden");
+    }
+
+    $("preview-exam-title").value = activePart.title || "";
+    updatePreviewStatsOnly();
+
+    // Warnings list
+    const warnBox = $("preview-parser-warnings-box");
+    const warnList = $("preview-parser-warnings-list");
+    clearChildren(warnList);
+    if (activePart.warnings && activePart.warnings.length > 0) {
+      activePart.warnings.forEach((w) => warnList.appendChild(el("li", "break-anywhere", w)));
+      warnBox.classList.remove("hidden");
+    } else {
+      warnBox.classList.add("hidden");
+    }
+
+    // Publish button label
+    $("btn-preview-publish").textContent =
+      parts.length > 1
+        ? `Lưu & Xuất bản tất cả ${parts.length} bộ đề`
+        : "Lưu & Xuất bản bộ đề";
+
+    renderPreviewQuestions();
+  }
+
+  function renderPreviewQuestions() {
+    const part = getActivePreviewPart();
+    const container = $("preview-questions-list");
+    clearChildren(container);
+    if (!part) return;
+
+    const filterErrors = Boolean(state.previewState && state.previewState.filterOnlyErrors);
+    const itemsToShow = part.questions
+      .map((q, idx) => ({ q, idx }))
+      .filter(({ q }) => (!filterErrors ? true : q.needs_review));
+
+    if (itemsToShow.length === 0) {
+      container.appendChild(
+        el(
+          "div",
+          "rounded-2xl border border-[#E5E2D9] bg-[#FAF9F5] p-6 text-center text-sm text-slate-600",
+          filterErrors
+            ? "Tuyệt vời! Không còn câu hỏi nào cần kiểm tra lại."
+            : "Chưa có câu hỏi nào. Bấm '+ Thêm câu mới' để thêm thủ công."
+        )
+      );
+      return;
+    }
+
+    itemsToShow.forEach(({ q, idx }) => {
+      const card = el(
+        "article",
+        q.needs_review
+          ? "rounded-2xl border-2 border-rose-400 bg-rose-50/40 p-4 sm:p-5 space-y-3.5"
+          : "rounded-2xl border border-[#E5E2D9] bg-white p-4 sm:p-5 space-y-3.5"
+      );
+
+      const header = el("div", "flex items-center justify-between gap-2 flex-wrap");
+      const leftBadges = el("div", "flex items-center gap-2 flex-wrap");
+      leftBadges.appendChild(
+        el("span", "px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold", `Câu ${idx + 1}`)
+      );
+      const statusBadge = el(
+        "span",
+        q.needs_review
+          ? "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-300"
+          : "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200",
+        q.needs_review ? "Cần kiểm tra lại" : "Hợp lệ"
+      );
+      leftBadges.appendChild(statusBadge);
+      header.appendChild(leftBadges);
+
+      const delBtn = el(
+        "button",
+        "px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors",
+        "Xóa câu này"
+      );
+      delBtn.type = "button";
+      delBtn.addEventListener("click", () => {
+        part.questions = part.questions.filter((item) => item._lid !== q._lid);
+        updatePreviewStatsOnly();
+        renderPreviewQuestions();
+      });
+      header.appendChild(delBtn);
+      card.appendChild(header);
+
+      const warnBanner = el(
+        "div",
+        q.needs_review
+          ? "rounded-xl bg-rose-100/80 border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-900"
+          : "hidden rounded-xl bg-rose-100/80 border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-900",
+        q.warning_reason || ""
+      );
+      card.appendChild(warnBanner);
+
+      function syncCardValidationUI() {
+        validatePreviewQuestion(q);
+        if (q.needs_review) {
+          card.className = "rounded-2xl border-2 border-rose-400 bg-rose-50/40 p-4 sm:p-5 space-y-3.5";
+          statusBadge.className = "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-300";
+          statusBadge.textContent = "Cần kiểm tra lại";
+          warnBanner.textContent = q.warning_reason || "";
+          warnBanner.classList.remove("hidden");
+        } else {
+          card.className = "rounded-2xl border border-[#E5E2D9] bg-white p-4 sm:p-5 space-y-3.5";
+          statusBadge.className = "px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200";
+          statusBadge.textContent = "Hợp lệ";
+          warnBanner.textContent = "";
+          warnBanner.classList.add("hidden");
+        }
+        updatePreviewStatsOnly();
+      }
+
+      // Question content
+      const cId = `prev-q-content-${q._lid}`;
+      const cWrap = el("div", "space-y-1");
+      const cLbl = el("label", "block text-xs font-semibold text-slate-700", "Nội dung câu hỏi");
+      cLbl.setAttribute("for", cId);
+      const cArea = document.createElement("textarea");
+      cArea.id = cId;
+      cArea.rows = 2;
+      cArea.value = q.content || "";
+      cArea.className = "w-full px-3 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600";
+      cArea.addEventListener("input", () => {
+        q.content = cArea.value;
+        syncCardValidationUI();
+      });
+      cWrap.appendChild(cLbl);
+      cWrap.appendChild(cArea);
+      card.appendChild(cWrap);
+
+      // Options & Correct checkboxes
+      const optsWrap = el("div", "space-y-2");
+      optsWrap.appendChild(
+        el("p", "text-xs font-semibold text-slate-700", "Phương án trả lời (tích ô vuông bên trái để chọn đáp án đúng)")
+      );
+      const optionKeys = Array.from(new Set(["A", "B", "C", "D", ...Object.keys(q.options || {})]));
+
+      optionKeys.forEach((key) => {
+        const row = el("div", "flex items-center gap-2");
+        const chkId = `prev-q-${q._lid}-chk-${key}`;
+        const inpId = `prev-q-${q._lid}-opt-${key}`;
+
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.id = chkId;
+        chk.checked = (q.correct_answers || []).includes(key);
+        chk.className = "w-4 h-4 accent-emerald-600 shrink-0";
+        chk.setAttribute("aria-label", `Chọn phương án ${key} là đáp án đúng`);
+        chk.addEventListener("change", () => {
+          const set = new Set(q.correct_answers || []);
+          if (chk.checked) set.add(key);
+          else set.delete(key);
+          q.correct_answers = Array.from(set).sort();
+          syncCardValidationUI();
+        });
+
+        const keyLbl = el("label", "w-6 text-xs font-bold text-slate-800 shrink-0", `${key}.`);
+        keyLbl.setAttribute("for", inpId);
+
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.id = inpId;
+        inp.value = (q.options && q.options[key]) || "";
+        inp.placeholder = `Nội dung phương án ${key}`;
+        inp.className = "flex-1 px-3 py-1.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600";
+        inp.addEventListener("input", () => {
+          q.options[key] = inp.value;
+          syncCardValidationUI();
+        });
+
+        row.appendChild(chk);
+        row.appendChild(keyLbl);
+        row.appendChild(inp);
+        optsWrap.appendChild(row);
+      });
+      card.appendChild(optsWrap);
+
+      // Explanation
+      const eId = `prev-q-exp-${q._lid}`;
+      const eWrap = el("div", "space-y-1");
+      const eLbl = el("label", "block text-xs font-semibold text-slate-700", "Giải thích (tùy chọn)");
+      eLbl.setAttribute("for", eId);
+      const eArea = document.createElement("textarea");
+      eArea.id = eId;
+      eArea.rows = 1;
+      eArea.value = q.explanation || "";
+      eArea.placeholder = "Ghi chú hoặc giải thích đáp án (nếu có)";
+      eArea.className = "w-full px-3 py-1.5 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600";
+      eArea.addEventListener("input", () => {
+        q.explanation = eArea.value;
+      });
+      eWrap.appendChild(eLbl);
+      eWrap.appendChild(eArea);
+      card.appendChild(eWrap);
+
+      container.appendChild(card);
+    });
+  }
+
+  function addEmptyPreviewQuestion() {
+    const part = getActivePreviewPart();
+    if (!part || !state.previewState) return;
+    const newQ = {
+      _lid: state.previewState.nextLocalId++,
+      order_index: part.questions.length + 1,
+      content: "",
+      options: { A: "", B: "", C: "", D: "" },
+      question_type: "single",
+      correct_answers: [],
+      explanation: "",
+      needs_review: true,
+      warning_reason: "Thiếu nội dung câu hỏi. Cần ít nhất 2 phương án có nội dung. Chưa có đáp án đúng (hãy tích chọn ít nhất 1 phương án).",
+    };
+    part.questions.push(newQ);
+    state.previewState.filterOnlyErrors = false;
+    updatePreviewStatsOnly();
+    renderPreviewQuestions();
+  }
+
+  async function handlePublishPreview() {
+    if (!state.previewState) return;
+    const errBox = $("preview-publish-error");
+    errBox.classList.add("hidden");
+
+    const activePart = getActivePreviewPart();
+    if (activePart) {
+      activePart.title = $("preview-exam-title").value.trim() || activePart.title;
+    }
+
+    const parts = state.previewState.parts;
+    const subject = $("preview-exam-subject").value.trim() || null;
+    const tags = $("preview-exam-tags").value.trim() || null;
+    const visRadio = document.querySelector('input[name="preview-visibility"]:checked');
+    const visibility = visRadio ? visRadio.value : "public";
+
+    if (visibility === "private" && !state.currentUser) {
+      errBox.textContent = "Bạn cần đăng nhập để xuất bản bộ đề ở chế độ Riêng tư.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    // Validate all parts before sending
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (!part.title || !part.title.trim()) {
+        errBox.textContent = `Vui lòng nhập tên cho bộ đề (Phần ${i + 1}).`;
+        errBox.classList.remove("hidden");
+        return;
+      }
+      if (!part.questions || part.questions.length === 0) {
+        errBox.textContent = `Bộ đề "${part.title}" chưa có câu hỏi nào.`;
+        errBox.classList.remove("hidden");
+        return;
+      }
+      const badIndices = [];
+      part.questions.forEach((q, qIdx) => {
+        if (!validatePreviewQuestion(q)) {
+          badIndices.push(qIdx + 1);
+        }
+      });
+      if (badIndices.length > 0) {
+        state.previewState.activePartIndex = i;
+        state.previewState.filterOnlyErrors = true;
+        renderPreviewPanel();
+        errBox.textContent = `Còn ${badIndices.length} câu cần kiểm tra lại (Câu ${badIndices.slice(0, 8).join(", ")}${badIndices.length > 8 ? "..." : ""}). Vui lòng sửa hoặc xóa câu lỗi trước khi lưu.`;
+        errBox.classList.remove("hidden");
+        return;
+      }
+    }
+
+    const publishBtn = $("btn-preview-publish");
+    publishBtn.disabled = true;
+    publishBtn.textContent = "Đang lưu bộ đề...";
+
+    try {
+      const createdItems = [];
+      let totalSavedQuestions = 0;
+
+      for (const part of parts) {
+        const payloadQuestions = part.questions.map((q) => {
+          const cleanOptions = {};
+          Object.entries(q.options || {}).forEach(([k, v]) => {
+            const trimmed = String(v || "").trim();
+            if (trimmed) cleanOptions[k] = trimmed;
+          });
+          const validAns = (q.correct_answers || []).filter((k) => Boolean(cleanOptions[k]));
+          return {
+            content: q.content.trim(),
+            options: cleanOptions,
+            question_type: validAns.length > 1 ? "multiple" : "single",
+            correct_answers: validAns,
+            explanation: (q.explanation || "").trim() || null,
+          };
+        });
+
+        const res = await apiFetch("/api/exams/from-preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: part.title.trim(),
+            description: (part.description || "").trim() || null,
+            subject,
+            tags,
+            visibility,
+            questions: payloadQuestions,
+          }),
+        });
+
+        const items = Array.isArray(res.exams) && res.exams.length > 0
+          ? res.exams
+          : [{ exam_id: res.exam_id, title: res.title, total_questions: res.total_questions, visibility }];
+        items.forEach((it) => createdItems.push(it));
+        totalSavedQuestions += res.total_questions || payloadQuestions.length;
+      }
+
+      await loadExams();
+      closePreviewPanel();
 
       $("upload-success-text").textContent =
-        `Tạo thành công ${createdItems.length} bộ đề với tổng cộng ${res.total_questions} câu hỏi hợp lệ!`;
+        `Xuất bản thành công ${createdItems.length} bộ đề với tổng cộng ${totalSavedQuestions} câu hỏi hợp lệ!`;
 
       const actionsContainer = $("upload-created-actions");
       clearChildren(actionsContainer);
       createdItems.forEach((item) => {
         const startBtn = el(
           "button",
-          "px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition",
+          "px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition-colors",
           `Làm ngay: ${item.title} (${item.total_questions} câu)`
         );
         startBtn.type = "button";
@@ -657,20 +1168,18 @@
           });
         });
         actionsContainer.appendChild(startBtn);
+
+        const copyBtn = el(
+          "button",
+          "px-3.5 py-2 rounded-lg bg-white hover:bg-[#EFECE2] text-slate-800 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors",
+          "Copy link chia sẻ"
+        );
+        copyBtn.type = "button";
+        copyBtn.addEventListener("click", () => copyShareLink(item.exam_id));
+        actionsContainer.appendChild(copyBtn);
       });
 
-      const warningsBox = $("upload-warnings-box");
-      const warningsList = $("upload-warnings-list");
-      clearChildren(warningsList);
-      if (Array.isArray(res.warnings) && res.warnings.length > 0) {
-        res.warnings.forEach((w) => {
-          warningsList.appendChild(el("li", "break-anywhere", w));
-        });
-        warningsBox.classList.remove("hidden");
-      } else {
-        warningsBox.classList.add("hidden");
-      }
-
+      $("upload-warnings-box").classList.add("hidden");
       $("upload-success-box").classList.remove("hidden");
       $("upload-raw-text").value = "";
       $("upload-title").value = "";
@@ -679,10 +1188,14 @@
       $("upload-file-input").value = "";
       updateSelectedFile(null);
     } catch (err) {
-      showUploadError(err.message);
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
     } finally {
-      submitBtn.disabled = false;
-      $("upload-submit-label").textContent = "Bóc tách & Tạo đề thi";
+      publishBtn.disabled = false;
+      publishBtn.textContent =
+        parts.length > 1
+          ? `Lưu & Xuất bản tất cả ${parts.length} bộ đề`
+          : "Lưu & Xuất bản bộ đề";
     }
   }
 
@@ -1918,6 +2431,7 @@
     if (state.exams.length > 0) {
       renderExamsGrid(getFilteredExams());
     }
+    syncPreviewVisibilityLock();
   }
 
   async function loadAuthConfig() {
@@ -1948,6 +2462,7 @@
       setAuthToken(data.access_token);
       state.currentUser = data.user;
       updateAuthHeaderUI();
+      loadExams();
       closeAuthModal();
     } catch (err) {
       errBox.textContent = err.message || "Đăng nhập Google thất bại.";
@@ -2109,6 +2624,7 @@
       setAuthToken(data.access_token);
       state.currentUser = data.user;
       updateAuthHeaderUI();
+      loadExams();
       $("form-login").reset();
       closeAuthModal();
     } catch (err) {
@@ -2189,6 +2705,7 @@
       setAuthToken(data.access_token);
       state.currentUser = data.user;
       updateAuthHeaderUI();
+      loadExams();
       $("form-register").reset();
       $("form-verify-otp").reset();
       closeAuthModal();
@@ -2332,6 +2849,7 @@
     setAuthToken("");
     state.currentUser = null;
     updateAuthHeaderUI();
+    loadExams();
     if (state.currentView === "view-history" || state.currentView === "view-manage-exam") {
       goHome();
     }
@@ -2650,6 +3168,7 @@
       $("manage-exam-title").value = data.title || "";
       $("manage-exam-subject").value = data.subject || "";
       $("manage-exam-tags").value = data.tags || "";
+      $("manage-exam-visibility").value = data.visibility || "public";
       $("manage-exam-desc").value = data.description || "";
       renderManageQuestions(data.questions || []);
     } catch (err) {
@@ -2853,12 +3372,14 @@
           title: $("manage-exam-title").value.trim(),
           subject: $("manage-exam-subject").value.trim() || null,
           tags: $("manage-exam-tags").value.trim() || null,
+          visibility: $("manage-exam-visibility").value || "public",
           description: $("manage-exam-desc").value.trim() || null,
         }),
       });
       state.manageExam.title = updated.title;
       state.manageExam.subject = updated.subject;
       state.manageExam.tags = updated.tags;
+      state.manageExam.visibility = updated.visibility;
       state.manageExam.description = updated.description;
       await loadExams();
       statusBox.className = "rounded-xl p-3 text-xs sm:text-sm bg-emerald-50 border border-emerald-200 text-emerald-800";
@@ -2979,6 +3500,21 @@
     });
 
     $("upload-form").addEventListener("submit", handleUploadSubmit);
+
+    // Parser Preview & Quick Edit (Step 2)
+    $("btn-preview-back").addEventListener("click", closePreviewPanel);
+    $("btn-preview-filter-errors").addEventListener("click", () => {
+      if (!state.previewState) return;
+      state.previewState.filterOnlyErrors = !state.previewState.filterOnlyErrors;
+      updatePreviewStatsOnly();
+      renderPreviewQuestions();
+    });
+    $("btn-preview-add-q").addEventListener("click", addEmptyPreviewQuestion);
+    $("btn-preview-publish").addEventListener("click", handlePublishPreview);
+    $("preview-exam-title").addEventListener("input", () => {
+      const part = getActivePreviewPart();
+      if (part) part.title = $("preview-exam-title").value;
+    });
 
     // Config view
     $("btn-config-back").addEventListener("click", goHome);
