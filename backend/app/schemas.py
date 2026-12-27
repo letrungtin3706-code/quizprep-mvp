@@ -33,6 +33,7 @@ class QuestionPublic(BaseModel):
     content: str
     options_json: dict[str, str]
     question_type: Literal["single", "multiple"]
+    image_data: Optional[str] = None
 
 
 class ExamDetailResponse(BaseModel):
@@ -124,6 +125,7 @@ class QuestionResultDetail(BaseModel):
     correct_answers: list[str]
     is_correct: bool
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
 
 
 class AttemptResultResponse(BaseModel):
@@ -179,6 +181,7 @@ class StudyQuestionItem(BaseModel):
     question_type: Literal["single", "multiple"]
     correct_answers: list[str]
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
 
 
 class ExamStudyResponse(BaseModel):
@@ -214,6 +217,7 @@ class PreviewQuestionItem(BaseModel):
     question_type: Literal["single", "multiple"]
     correct_answers: list[str] = Field(default_factory=list)
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
     needs_review: bool = False
     warning_reason: Optional[str] = None
 
@@ -246,6 +250,7 @@ class FromPreviewQuestionInput(BaseModel):
     options: dict[str, str]
     correct_answers: list[str]
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
 
     @field_validator("content")
     @classmethod
@@ -319,6 +324,7 @@ class QuestionUpdateRequest(BaseModel):
     options_json: dict[str, str]
     correct_answers_json: list[str]
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
 
     @field_validator("content")
     @classmethod

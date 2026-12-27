@@ -49,6 +49,71 @@
     }
   }
 
+  function openAdminLightbox(src) {
+    if (!src) return;
+    const modal = $("admin-image-lightbox");
+    const img = $("admin-image-lightbox-img");
+    if (!modal || !img) return;
+    img.src = src;
+    modal.classList.remove("hidden");
+  }
+
+  function closeAdminLightbox() {
+    const modal = $("admin-image-lightbox");
+    const img = $("admin-image-lightbox-img");
+    if (!modal || !img) return;
+    modal.classList.add("hidden");
+    img.removeAttribute("src");
+  }
+
+  function createAdminQuestionImageBox(imageData) {
+    if (!imageData) return null;
+    const wrap = el("div", "rounded-2xl border border-[#E5E2D9] bg-[#FAF9F5] p-2.5 space-y-1 text-center");
+    const img = document.createElement("img");
+    img.src = imageData;
+    img.alt = "Hình ảnh minh họa câu hỏi";
+    img.loading = "lazy";
+    img.className = "max-h-56 w-auto max-w-full mx-auto rounded-xl object-contain cursor-zoom-in";
+    img.addEventListener("click", () => openAdminLightbox(imageData));
+    wrap.appendChild(img);
+    wrap.appendChild(el("p", "text-[11px] text-slate-500", "Chạm vào ảnh để phóng to"));
+    return wrap;
+  }
+
+  function compressAdminImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith("image/")) {
+        reject(new Error("Vui lòng chọn file ảnh hợp lệ (PNG, JPG, WebP)."));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Không thể đọc file ảnh."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Ảnh bị lỗi hoặc không được hỗ trợ."));
+        img.onload = () => {
+          const maxW = 1000;
+          let targetW = img.naturalWidth || img.width;
+          let targetH = img.naturalHeight || img.height;
+          if (targetW > maxW) {
+            targetH = Math.max(1, Math.round((targetH * maxW) / targetW));
+            targetW = maxW;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          resolve(canvas.toDataURL("image/jpeg", 0.78));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const box = $("admin-toast");
@@ -636,6 +701,67 @@
       cWrap.appendChild(cArea);
       card.appendChild(cWrap);
 
+      // Admin question image preview + upload/remove
+      let edImgData = q.image_data || null;
+      const edImgWrap = el("div", "space-y-2");
+      const edImgPreview = el("div");
+      const edImgCtrl = el("div", "flex flex-wrap items-center gap-2");
+      const edImgId = `ed-q-img-${q.id}`;
+      const edImgLbl = el(
+        "label",
+        "inline-flex items-center px-3 py-1.5 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 border border-[#DFDBD0] text-xs font-semibold cursor-pointer transition-colors",
+        edImgData ? "Đổi ảnh minh họa" : "+ Thêm ảnh minh họa"
+      );
+      edImgLbl.setAttribute("for", edImgId);
+      const edImgInp = document.createElement("input");
+      edImgInp.type = "file";
+      edImgInp.id = edImgId;
+      edImgInp.accept = "image/*";
+      edImgInp.className = "hidden";
+      const edImgDel = el(
+        "button",
+        edImgData
+          ? "px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+          : "hidden px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors",
+        "Xóa ảnh"
+      );
+      edImgDel.type = "button";
+      function renderEdImg() {
+        clearChildren(edImgPreview);
+        if (edImgData) {
+          const box = createAdminQuestionImageBox(edImgData);
+          if (box) edImgPreview.appendChild(box);
+          edImgLbl.textContent = "Đổi ảnh minh họa";
+          edImgDel.classList.remove("hidden");
+        } else {
+          edImgLbl.textContent = "+ Thêm ảnh minh họa";
+          edImgDel.classList.add("hidden");
+        }
+      }
+      edImgInp.addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          edImgData = await compressAdminImageFile(f);
+          renderEdImg();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          edImgInp.value = "";
+        }
+      });
+      edImgDel.addEventListener("click", () => {
+        edImgData = null;
+        renderEdImg();
+      });
+      edImgCtrl.appendChild(edImgLbl);
+      edImgCtrl.appendChild(edImgInp);
+      edImgCtrl.appendChild(edImgDel);
+      edImgWrap.appendChild(edImgPreview);
+      edImgWrap.appendChild(edImgCtrl);
+      renderEdImg();
+      card.appendChild(edImgWrap);
+
       // Options
       const optsWrap = el("div", "space-y-2");
       optsWrap.appendChild(el("p", "text-xs font-semibold text-slate-700", "Phương án & Đáp án đúng (tích ô vuông nếu là đáp án đúng)"));
@@ -723,6 +849,7 @@
               options_json: optionsPayload,
               correct_answers_json: correctPayload,
               explanation: eArea.value.trim() || null,
+              image_data: edImgData,
             }),
           });
           statusMsg.className = "rounded-xl p-2.5 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold";
@@ -1294,6 +1421,10 @@
     });
     $("admin-confirm-modal").addEventListener("click", (e) => {
       if (e.target === $("admin-confirm-modal")) closeConfirmModal();
+    });
+    $("btn-admin-lightbox-close").addEventListener("click", closeAdminLightbox);
+    $("admin-image-lightbox").addEventListener("click", (e) => {
+      if (e.target === $("admin-image-lightbox")) closeAdminLightbox();
     });
 
     document.addEventListener("visibilitychange", () => {

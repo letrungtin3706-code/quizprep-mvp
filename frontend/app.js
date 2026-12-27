@@ -74,6 +74,76 @@
     }
   }
 
+  // ==================== IMAGE MEDIA & LIGHTBOX HELPERS ====================
+  function openImageLightbox(src) {
+    if (!src) return;
+    const modal = $("image-lightbox");
+    const img = $("image-lightbox-img");
+    if (!modal || !img) return;
+    img.src = src;
+    modal.classList.remove("hidden");
+  }
+
+  function closeImageLightbox() {
+    const modal = $("image-lightbox");
+    const img = $("image-lightbox-img");
+    if (!modal || !img) return;
+    modal.classList.add("hidden");
+    img.removeAttribute("src");
+  }
+
+  function createQuestionImageBox(imageData, stopFlipPropagation = false) {
+    if (!imageData) return null;
+    const wrap = el("div", "rounded-2xl border border-[#E5E2D9] bg-[#FAF9F5] p-2.5 space-y-1.5 text-center");
+    const img = document.createElement("img");
+    img.src = imageData;
+    img.alt = "Hình ảnh minh họa câu hỏi";
+    img.loading = "lazy";
+    img.className = "max-h-64 w-auto max-w-full mx-auto rounded-xl object-contain cursor-zoom-in";
+    img.addEventListener("click", (e) => {
+      if (stopFlipPropagation) e.stopPropagation();
+      openImageLightbox(imageData);
+    });
+    wrap.appendChild(img);
+    wrap.appendChild(el("p", "text-[11px] text-slate-500", "Chạm vào ảnh để phóng to"));
+    return wrap;
+  }
+
+  function compressImageFileClient(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith("image/")) {
+        reject(new Error("Vui lòng chọn file ảnh hợp lệ (PNG, JPG, WebP)."));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Không thể đọc file ảnh."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Ảnh bị lỗi hoặc không được trình duyệt hỗ trợ."));
+        img.onload = () => {
+          const maxW = 1000;
+          let targetW = img.naturalWidth || img.width;
+          let targetH = img.naturalHeight || img.height;
+          if (targetW > maxW) {
+            targetH = Math.max(1, Math.round((targetH * maxW) / targetW));
+            targetW = maxW;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const dataUri = canvas.toDataURL("image/jpeg", 0.78);
+          resolve(dataUri);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function showView(viewId) {
     state.currentView = viewId;
     [
@@ -732,6 +802,7 @@
           question_type: q.question_type || "single",
           correct_answers: Array.isArray(q.correct_answers) ? q.correct_answers.slice() : [],
           explanation: q.explanation || "",
+          image_data: q.image_data || null,
           needs_review: Boolean(q.needs_review),
           warning_reason: q.warning_reason || null,
         };
@@ -961,6 +1032,69 @@
       cWrap.appendChild(cArea);
       card.appendChild(cWrap);
 
+      // Optional question image preview + upload/remove controls
+      const imgSection = el("div", "space-y-2");
+      const imgPreviewSlot = el("div");
+      const imgCtrlRow = el("div", "flex flex-wrap items-center gap-2");
+      const imgInputId = `prev-q-img-${q._lid}`;
+      const imgUploadLbl = el(
+        "label",
+        "inline-flex items-center px-3 py-1.5 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 border border-[#DFDBD0] text-xs font-semibold cursor-pointer transition-colors",
+        q.image_data ? "Đổi ảnh minh họa" : "+ Thêm ảnh minh họa"
+      );
+      imgUploadLbl.setAttribute("for", imgInputId);
+      const imgFileInp = document.createElement("input");
+      imgFileInp.type = "file";
+      imgFileInp.id = imgInputId;
+      imgFileInp.accept = "image/*";
+      imgFileInp.className = "hidden";
+
+      const imgRemoveBtn = el(
+        "button",
+        q.image_data
+          ? "px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+          : "hidden px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors",
+        "Xóa ảnh"
+      );
+      imgRemoveBtn.type = "button";
+
+      function refreshPreviewImgUI() {
+        clearChildren(imgPreviewSlot);
+        if (q.image_data) {
+          const box = createQuestionImageBox(q.image_data);
+          if (box) imgPreviewSlot.appendChild(box);
+          imgUploadLbl.textContent = "Đổi ảnh minh họa";
+          imgRemoveBtn.classList.remove("hidden");
+        } else {
+          imgUploadLbl.textContent = "+ Thêm ảnh minh họa";
+          imgRemoveBtn.classList.add("hidden");
+        }
+      }
+      imgFileInp.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          q.image_data = await compressImageFileClient(file);
+          refreshPreviewImgUI();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          imgFileInp.value = "";
+        }
+      });
+      imgRemoveBtn.addEventListener("click", () => {
+        q.image_data = null;
+        refreshPreviewImgUI();
+      });
+
+      imgCtrlRow.appendChild(imgUploadLbl);
+      imgCtrlRow.appendChild(imgFileInp);
+      imgCtrlRow.appendChild(imgRemoveBtn);
+      imgSection.appendChild(imgPreviewSlot);
+      imgSection.appendChild(imgCtrlRow);
+      refreshPreviewImgUI();
+      card.appendChild(imgSection);
+
       // Options & Correct checkboxes
       const optsWrap = el("div", "space-y-2");
       optsWrap.appendChild(
@@ -1041,6 +1175,7 @@
       question_type: "single",
       correct_answers: [],
       explanation: "",
+      image_data: null,
       needs_review: true,
       warning_reason: "Thiếu nội dung câu hỏi. Cần ít nhất 2 phương án có nội dung. Chưa có đáp án đúng (hãy tích chọn ít nhất 1 phương án).",
     };
@@ -1123,6 +1258,7 @@
             question_type: validAns.length > 1 ? "multiple" : "single",
             correct_answers: validAns,
             explanation: (q.explanation || "").trim() || null,
+            image_data: q.image_data || null,
           };
         });
 
@@ -1616,6 +1752,11 @@
       renderQuestionBody(contentBox, q.content);
       card.appendChild(contentBox);
 
+      if (q.image_data) {
+        const imgBox = createQuestionImageBox(q.image_data);
+        if (imgBox) card.appendChild(imgBox);
+      }
+
       // Options (preserve original key in input.value even when option order is shuffled)
       const optionsWrap = el("div", "space-y-2.5");
       const sortedKeys = Object.keys(q.options_json || {}).sort();
@@ -1946,6 +2087,11 @@
       renderQuestionBody(qBody, item.content);
       card.appendChild(qBody);
 
+      if (item.image_data) {
+        const imgBox = createQuestionImageBox(item.image_data);
+        if (imgBox) card.appendChild(imgBox);
+      }
+
       // Options colored per AC-03.2
       const optsWrap = el("div", "space-y-2");
       const optKeys = Object.keys(item.options_json || {}).sort();
@@ -2137,6 +2283,10 @@
     const qBody = $("practice-q-body");
     clearChildren(qBody);
     renderQuestionBody(qBody, q.content);
+    if (q.image_data) {
+      const imgBox = createQuestionImageBox(q.image_data);
+      if (imgBox) qBody.appendChild(imgBox);
+    }
 
     $("practice-error").classList.add("hidden");
 
@@ -2336,6 +2486,10 @@
     const frontBody = $("fc-front-body");
     clearChildren(frontBody);
     renderQuestionBody(frontBody, card.content);
+    if (card.image_data) {
+      const imgBox = createQuestionImageBox(card.image_data, true);
+      if (imgBox) frontBody.appendChild(imgBox);
+    }
 
     const frontOpts = $("fc-front-options");
     clearChildren(frontOpts);
@@ -3245,6 +3399,67 @@
       contentGroup.appendChild(contentInput);
       card.appendChild(contentGroup);
 
+      // Question image preview + upload/remove (Chặng 4)
+      let currentImageData = q.image_data || null;
+      const mImgWrap = el("div", "space-y-2");
+      const mImgPreview = el("div");
+      const mImgCtrl = el("div", "flex flex-wrap items-center gap-2");
+      const mImgId = `manage-q-img-${q.id}`;
+      const mImgLbl = el(
+        "label",
+        "inline-flex items-center px-3 py-1.5 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 border border-[#DFDBD0] text-xs font-semibold cursor-pointer transition-colors",
+        currentImageData ? "Đổi ảnh minh họa" : "+ Thêm ảnh minh họa"
+      );
+      mImgLbl.setAttribute("for", mImgId);
+      const mImgInp = document.createElement("input");
+      mImgInp.type = "file";
+      mImgInp.id = mImgId;
+      mImgInp.accept = "image/*";
+      mImgInp.className = "hidden";
+      const mImgDel = el(
+        "button",
+        currentImageData
+          ? "px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+          : "hidden px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors",
+        "Xóa ảnh"
+      );
+      mImgDel.type = "button";
+      function renderManageImg() {
+        clearChildren(mImgPreview);
+        if (currentImageData) {
+          const box = createQuestionImageBox(currentImageData);
+          if (box) mImgPreview.appendChild(box);
+          mImgLbl.textContent = "Đổi ảnh minh họa";
+          mImgDel.classList.remove("hidden");
+        } else {
+          mImgLbl.textContent = "+ Thêm ảnh minh họa";
+          mImgDel.classList.add("hidden");
+        }
+      }
+      mImgInp.addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          currentImageData = await compressImageFileClient(f);
+          renderManageImg();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          mImgInp.value = "";
+        }
+      });
+      mImgDel.addEventListener("click", () => {
+        currentImageData = null;
+        renderManageImg();
+      });
+      mImgCtrl.appendChild(mImgLbl);
+      mImgCtrl.appendChild(mImgInp);
+      mImgCtrl.appendChild(mImgDel);
+      mImgWrap.appendChild(mImgPreview);
+      mImgWrap.appendChild(mImgCtrl);
+      renderManageImg();
+      card.appendChild(mImgWrap);
+
       // Options + correct answer checkboxes
       const optsGroup = el("div", "space-y-2");
       optsGroup.appendChild(
@@ -3327,12 +3542,14 @@
               options_json: optionsPayload,
               correct_answers_json: selectedAnswers,
               explanation: expInput.value.trim() || null,
+              image_data: currentImageData,
             }),
           });
           q.content = updated.content;
           q.options_json = updated.options_json;
           q.correct_answers = updated.correct_answers;
           q.explanation = updated.explanation;
+          q.image_data = updated.image_data || null;
 
           statusLine.className = "rounded-xl p-2.5 text-xs bg-emerald-50 border border-emerald-200 text-emerald-800";
           statusLine.textContent = "Đã lưu thay đổi câu hỏi!";
@@ -3966,6 +4183,12 @@
     $("btn-export-close").addEventListener("click", closeExportModal);
     $("btn-export-cancel").addEventListener("click", closeExportModal);
     $("btn-export-download").addEventListener("click", handleExportDownload);
+
+    // Image Lightbox
+    $("btn-lightbox-close").addEventListener("click", closeImageLightbox);
+    $("image-lightbox").addEventListener("click", (e) => {
+      if (e.target === $("image-lightbox")) closeImageLightbox();
+    });
     $("btn-fc-retry-unknown").addEventListener("click", () => {
       const fc = state.flashcardSession;
       if (fc && fc.unknownCards.length > 0) {
