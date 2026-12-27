@@ -611,3 +611,18 @@ class MixExamResponse(BaseModel):
     deduplicated_count: int = 0
     saved: bool = True
     questions: list[QuestionPublic] = Field(default_factory=list)
+
+
+# ==================== AI EXPLANATION (ON-DEMAND WITH DB CACHE) ====================
+class ExplainQuestionRequest(BaseModel):
+    """Optional request body for POST /api/questions/{id}/explain."""
+
+    force: bool = False
+
+
+class ExplainQuestionResponse(BaseModel):
+    """Response payload for AI question explanation."""
+
+    question_id: int
+    explanation: str
+    cached: bool = False

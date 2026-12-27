@@ -74,6 +74,76 @@
     }
   }
 
+  // ==================== KATEX MATH RENDERING (CURRENCY-SAFE) ====================
+  const CURRENCY_SENTINEL = "\uE001";
+
+  function protectCurrencyInTextNodes(rootEl) {
+    if (!rootEl) return [];
+    const touched = [];
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const parentTag = (node.parentElement && node.parentElement.tagName) || "";
+      if (!/^(SCRIPT|STYLE|TEXTAREA|CODE|PRE|NOSCRIPT)$/i.test(parentTag)) {
+        const orig = node.nodeValue || "";
+        if (orig.includes("$")) {
+          // Protect trailing currency like '50$' and standalone prefix currency like '$100'
+          const guarded = orig
+            .replace(/(\d[\d.,]*)\$(?!\S*[a-zA-Z\\^_=+\-*/()])/g, `$1${CURRENCY_SENTINEL}`)
+            .replace(/(^|[\s(])\$(\d[\d.,]*)(?=\s|[.,;:!?)]|$)/g, `$1${CURRENCY_SENTINEL}$2`);
+          if (guarded !== orig) {
+            node.nodeValue = guarded;
+            touched.push(node);
+          }
+        }
+      }
+      node = walker.nextNode();
+    }
+    return touched;
+  }
+
+  function restoreCurrencyInTextNodes(rootEl) {
+    if (!rootEl) return;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      if (node.nodeValue && node.nodeValue.includes(CURRENCY_SENTINEL)) {
+        node.nodeValue = node.nodeValue.split(CURRENCY_SENTINEL).join("$");
+      }
+      node = walker.nextNode();
+    }
+  }
+
+  function renderMathInElementSafe(targetEl) {
+    if (!targetEl || typeof window.renderMathInElement !== "function") return;
+    try {
+      protectCurrencyInTextNodes(targetEl);
+      window.renderMathInElement(targetEl, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "$", right: "$", display: false },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "\\[", right: "\\]", display: true },
+        ],
+        throwOnError: false,
+        strict: "ignore",
+        ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
+      });
+    } catch (_) {
+      // Never break UI rendering if a formula is malformed
+    } finally {
+      restoreCurrencyInTextNodes(targetEl);
+    }
+  }
+
+  async function requestAiExplanation(questionId) {
+    return apiFetch(`/api/questions/${questionId}/explain`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: false }),
+    });
+  }
+
   function showView(viewId) {
     state.currentView = viewId;
     [
@@ -1026,8 +1096,21 @@
       eWrap.appendChild(eArea);
       card.appendChild(eWrap);
 
+      // Live KaTeX formula preview strip when question/options contain LaTeX delimiters
+      const combinedMathSample = [q.content || "", ...Object.values(q.options || {})].join(" ");
+      if (/(\$\$|\$[^$\s]|\\\(|\\\[)/.test(combinedMathSample)) {
+        const mathPreview = el(
+          "div",
+          "rounded-xl bg-[#FAF9F5] border border-[#E5E2D9] px-3 py-2 text-xs text-slate-700 space-y-1"
+        );
+        mathPreview.appendChild(el("p", "font-semibold text-slate-500", "Xem trước công thức toán (KaTeX):"));
+        mathPreview.appendChild(el("p", "break-anywhere leading-relaxed", q.content || ""));
+        card.appendChild(mathPreview);
+      }
+
       container.appendChild(card);
     });
+    renderMathInElementSafe(container);
   }
 
   function addEmptyPreviewQuestion() {
@@ -1674,6 +1757,7 @@
       card.appendChild(optionsWrap);
       container.appendChild(card);
     });
+    renderMathInElementSafe(container);
   }
 
   function handleOptionChange(questionId, isMultiple, optKey, checked, optionsWrap) {
@@ -1995,23 +2079,58 @@
       });
       card.appendChild(optsWrap);
 
-      // Explanation box (BRule-04)
-      if (item.explanation) {
-        const expBox = el(
-          "div",
-          "rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-1"
-        );
-        expBox.appendChild(
-          el("p", "text-xs font-semibold text-amber-900", "Lưu ý đối chiếu & hiệu đính đáp án")
-        );
-        expBox.appendChild(
-          el("p", "text-xs sm:text-sm text-amber-900 leading-relaxed whitespace-pre-wrap break-anywhere", item.explanation)
-        );
-        card.appendChild(expBox);
+      // Explanation box (BRule-04) + On-demand AI Explanation (Chặng 3)
+      const expSlot = el("div");
+      function renderResultExpContent(expText) {
+        clearChildren(expSlot);
+        if (expText) {
+          const expBox = el(
+            "div",
+            "rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-1"
+          );
+          expBox.appendChild(
+            el("p", "text-xs font-semibold text-amber-900", "Lưu ý đối chiếu & Giải thích đáp án")
+          );
+          expBox.appendChild(
+            el("p", "text-xs sm:text-sm text-amber-900 leading-relaxed whitespace-pre-wrap break-anywhere", expText)
+          );
+          expSlot.appendChild(expBox);
+          renderMathInElementSafe(expBox);
+        } else {
+          const aiRow = el("div", "flex items-center gap-2 flex-wrap");
+          const aiBtn = el(
+            "button",
+            "px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition-colors",
+            "Giải thích bằng AI"
+          );
+          aiBtn.type = "button";
+          const aiErr = el("span", "hidden text-xs text-rose-700");
+          aiBtn.addEventListener("click", async () => {
+            aiErr.classList.add("hidden");
+            aiBtn.disabled = true;
+            aiBtn.textContent = "Đang nhờ AI giải thích...";
+            try {
+              const resAi = await requestAiExplanation(item.question_id);
+              item.explanation = resAi.explanation;
+              renderResultExpContent(resAi.explanation);
+            } catch (err) {
+              aiErr.textContent = err.message;
+              aiErr.classList.remove("hidden");
+              aiBtn.disabled = false;
+              aiBtn.textContent = "Giải thích bằng AI";
+            }
+          });
+          aiRow.appendChild(aiBtn);
+          aiRow.appendChild(aiErr);
+          expSlot.appendChild(aiRow);
+        }
       }
+      renderResultExpContent(item.explanation);
+      card.appendChild(expSlot);
 
       container.appendChild(card);
     });
+    renderMathInElementSafe(container);
   }
 
   async function startRetryWrongSession() {
@@ -2157,8 +2276,12 @@
       if (ps.checkedResult.explanation) {
         $("practice-explanation-text").textContent = ps.checkedResult.explanation;
         expBox.classList.remove("hidden");
+        $("practice-ai-explain-wrap").classList.add("hidden");
       } else {
         expBox.classList.add("hidden");
+        $("practice-ai-explain-wrap").classList.remove("hidden");
+        $("btn-practice-ai-explain").disabled = false;
+        $("btn-practice-ai-explain").textContent = "Giải thích bằng AI";
       }
       checkBtn.classList.add("hidden");
       nextBtn.classList.remove("hidden");
@@ -2166,6 +2289,7 @@
     } else {
       feedbackBox.classList.add("hidden");
       expBox.classList.add("hidden");
+      $("practice-ai-explain-wrap").classList.add("hidden");
       checkBtn.classList.remove("hidden");
       checkBtn.disabled = ps.selected.size === 0;
       nextBtn.classList.add("hidden");
@@ -2244,6 +2368,7 @@
 
       optsWrap.appendChild(label);
     });
+    renderMathInElementSafe($("practice-card"));
   }
 
   async function checkPracticeAnswer() {
@@ -2373,9 +2498,14 @@
     if (card.explanation) {
       $("fc-back-exp-text").textContent = card.explanation;
       expWrap.classList.remove("hidden");
+      $("fc-back-ai-wrap").classList.add("hidden");
     } else {
       expWrap.classList.add("hidden");
+      $("fc-back-ai-wrap").classList.remove("hidden");
+      $("btn-fc-ai-explain").disabled = false;
+      $("btn-fc-ai-explain").textContent = "Giải thích bằng AI";
     }
+    renderMathInElementSafe($("flashcard-stage"));
   }
 
   function flipFlashcard() {
@@ -3906,6 +4036,30 @@
       });
     });
     $("btn-practice-check").addEventListener("click", checkPracticeAnswer);
+    $("btn-practice-ai-explain").addEventListener("click", async () => {
+      const ps = state.practiceSession;
+      if (!ps || !ps.checkedResult) return;
+      const q = ps.questions[ps.currentIndex];
+      if (!q) return;
+      const btn = $("btn-practice-ai-explain");
+      btn.disabled = true;
+      btn.textContent = "Đang nhờ AI giải thích...";
+      $("practice-error").classList.add("hidden");
+      try {
+        const resAi = await requestAiExplanation(q.id);
+        ps.checkedResult.explanation = resAi.explanation;
+        q.explanation = resAi.explanation;
+        $("practice-explanation-text").textContent = resAi.explanation;
+        $("practice-explanation-box").classList.remove("hidden");
+        $("practice-ai-explain-wrap").classList.add("hidden");
+        renderMathInElementSafe($("practice-explanation-box"));
+      } catch (err) {
+        $("practice-error").textContent = err.message;
+        $("practice-error").classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = "Giải thích bằng AI";
+      }
+    });
     $("btn-practice-next").addEventListener("click", nextPracticeQuestion);
     $("btn-practice-restart").addEventListener("click", () => {
       if (state.practiceSession) {
@@ -3951,6 +4105,28 @@
         content: card.content,
         options: card.options_json || {},
       });
+    });
+    $("btn-fc-ai-explain").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const fc = state.flashcardSession;
+      if (!fc) return;
+      const card = fc.cards[fc.currentIndex];
+      if (!card) return;
+      const btn = $("btn-fc-ai-explain");
+      btn.disabled = true;
+      btn.textContent = "Đang nhờ AI giải thích...";
+      try {
+        const resAi = await requestAiExplanation(card.id);
+        card.explanation = resAi.explanation;
+        $("fc-back-exp-text").textContent = resAi.explanation;
+        $("fc-back-explanation").classList.remove("hidden");
+        $("fc-back-ai-wrap").classList.add("hidden");
+        renderMathInElementSafe($("fc-back-explanation"));
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+        btn.textContent = "Giải thích bằng AI";
+      }
     });
 
     // Report, Mix & Export modals

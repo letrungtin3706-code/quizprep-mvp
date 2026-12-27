@@ -2,11 +2,12 @@ from pathlib import Path
 import random
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.ai_explain import extract_client_ip, generate_question_explanation
 from app.auth_utils import (
     ADMIN_ACTOR,
     get_optional_actor,
@@ -41,6 +42,8 @@ from app.schemas import (
     ExamSummary,
     ExamUpdateRequest,
     ExamUploadResponse,
+    ExplainQuestionRequest,
+    ExplainQuestionResponse,
     FromPreviewExamRequest,
     MessageResponse,
     MixExamRequest,
@@ -1109,4 +1112,61 @@ def export_exam(
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+@router.post("/questions/{question_id}/explain", response_model=ExplainQuestionResponse)
+def explain_question_with_ai(
+    question_id: int,
+    payload: Optional[ExplainQuestionRequest] = None,
+    request: Request = None,  # type: ignore[assignment]
+    actor: object = Depends(get_optional_actor),
+    db: Session = Depends(get_db),
+):
+    """Return cached explanation from DB or call Gemini AI once and cache into questions.explanation."""
+    question = (
+        db.query(Question)
+        .options(joinedload(Question.exam))
+        .filter(Question.id == question_id)
+        .first()
+    )
+    if question is None or question.exam is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy câu hỏi.",
+        )
+
+    _assert_can_view_exam(question.exam, actor)
+
+    force = bool(payload.force) if payload is not None else False
+    is_admin = actor is ADMIN_ACTOR or getattr(actor, "is_admin", False) is True
+    if force and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ quản trị viên mới có quyền tạo lại giải thích AI.",
+        )
+
+    existing_exp = (question.explanation or "").strip()
+    if existing_exp and not force:
+        return ExplainQuestionResponse(
+            question_id=question.id,
+            explanation=existing_exp,
+            cached=True,
+        )
+
+    generated = generate_question_explanation(
+        question_content=question.content,
+        options_json=dict(question.options_json or {}),
+        correct_answers=list(question.correct_answers_json or []),
+        client_ip=extract_client_ip(request),
+    )
+
+    question.explanation = generated
+    db.commit()
+    db.refresh(question)
+
+    return ExplainQuestionResponse(
+        question_id=question.id,
+        explanation=question.explanation or generated,
+        cached=False,
     )
