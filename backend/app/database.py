@@ -55,6 +55,11 @@ def ensure_schema_migrations(target_engine=engine) -> None:
             )
             statements.append("CREATE INDEX IF NOT EXISTS ix_exams_visibility ON exams (visibility)")
 
+    if inspector.has_table("questions"):
+        question_cols = {col["name"] for col in inspector.get_columns("questions")}
+        if "image_data" not in question_cols:
+            statements.append("ALTER TABLE questions ADD COLUMN image_data TEXT")
+
     if inspector.has_table("users"):
         user_cols = {col["name"] for col in inspector.get_columns("users")}
         if "google_id" not in user_cols:

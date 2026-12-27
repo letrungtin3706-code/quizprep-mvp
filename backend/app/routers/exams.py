@@ -20,11 +20,13 @@ from app.exporter import (
     export_exam_to_pdf_bytes,
     make_safe_export_filename,
 )
+from app.media_utils import normalize_and_validate_image_data
 from app.models import Attempt, Exam, Question, User
 from app.parser import (
     ParsedExam,
     ParsedPreviewExam,
     ParsedQuestion,
+    is_scanned_pdf,
     parse_docx_bytes,
     parse_docx_bytes_preview,
     parse_pdf_bytes,
@@ -32,6 +34,7 @@ from app.parser import (
     parse_text,
     parse_text_preview,
 )
+from app.vision_ocr import ocr_scanned_pdf_to_preview
 from app.schemas import (
     AttemptResultResponse,
     CheckAnswerRequest,
@@ -103,6 +106,7 @@ def _build_attempt_response(
                 correct_answers=correct_list,
                 is_correct=is_correct,
                 explanation=q.explanation,
+                image_data=q.image_data,
             )
         )
 
@@ -276,11 +280,29 @@ async def parse_exam_preview(
                 ) from exc
         elif ext == ".pdf":
             try:
-                preview_sections = parse_pdf_bytes_preview(
-                    content_bytes,
-                    default_title=fallback_title,
-                    custom_title=custom_title,
-                )
+                scanned, _page_cnt, _avg_chars = is_scanned_pdf(content_bytes)
+                if scanned:
+                    preview_sections = ocr_scanned_pdf_to_preview(
+                        content_bytes,
+                        default_title=fallback_title,
+                        custom_title=custom_title,
+                    )
+                else:
+                    preview_sections = parse_pdf_bytes_preview(
+                        content_bytes,
+                        default_title=fallback_title,
+                        custom_title=custom_title,
+                    )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+            except RuntimeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=str(exc),
+                ) from exc
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -333,6 +355,7 @@ async def parse_exam_preview(
                 question_type=q.question_type,
                 correct_answers=q.correct_answers,
                 explanation=q.explanation,
+                image_data=q.image_data,
                 needs_review=q.needs_review,
                 warning_reason=q.warning_reason,
             )
@@ -356,6 +379,7 @@ async def parse_exam_preview(
                     question_type=q_item.question_type,
                     correct_answers=q_item.correct_answers,
                     explanation=q_item.explanation,
+                    image_data=q_item.image_data,
                     needs_review=q_item.needs_review,
                     warning_reason=q_item.warning_reason,
                 )
@@ -397,6 +421,13 @@ def create_exam_from_preview(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Câu {idx}: đáp án đúng ({', '.join(missing_ans)}) không tồn tại trong các phương án.",
             )
+        try:
+            normalized_img = normalize_and_validate_image_data(q.image_data)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Câu {idx}: {exc}",
+            ) from exc
         parsed_questions.append(
             ParsedQuestion(
                 order_index=idx,
@@ -405,6 +436,7 @@ def create_exam_from_preview(
                 question_type="multiple" if len(q.correct_answers) >= 2 else "single",
                 correct_answers_json=q.correct_answers,
                 explanation=_normalize_optional_text(q.explanation),
+                image_data=normalized_img,
             )
         )
 
@@ -772,6 +804,7 @@ def get_exam_study_materials(
                 {str(a).strip().upper() for a in (q.correct_answers_json or [])}
             ),
             explanation=q.explanation,
+            image_data=q.image_data,
         )
         for q in pool
     ]
@@ -883,6 +916,14 @@ def update_question(
     question.correct_answers_json = payload.correct_answers_json
     question.question_type = "multiple" if len(payload.correct_answers_json) >= 2 else "single"
     question.explanation = _normalize_optional_text(payload.explanation)
+    if "image_data" in payload.model_fields_set:
+        try:
+            question.image_data = normalize_and_validate_image_data(payload.image_data)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
 
     db.commit()
     db.refresh(question)
@@ -894,6 +935,7 @@ def update_question(
         question_type=question.question_type,  # type: ignore[arg-type]
         correct_answers=list(question.correct_answers_json or []),
         explanation=question.explanation,
+        image_data=question.image_data,
     )
 
 
@@ -997,6 +1039,7 @@ def mix_exams(
                 content=q.content,
                 options_json=dict(q.options_json or {}),
                 question_type=q.question_type,  # type: ignore[arg-type]
+                image_data=q.image_data,
             )
             for idx, q in enumerate(selected_questions, start=1)
         ]
@@ -1019,6 +1062,7 @@ def mix_exams(
             question_type=q.question_type,
             correct_answers_json=sorted({str(a).strip().upper() for a in (q.correct_answers_json or [])}),
             explanation=q.explanation,
+            image_data=q.image_data,
         )
         for idx, q in enumerate(selected_questions, start=1)
     ]

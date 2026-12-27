@@ -47,6 +47,7 @@ def save_parsed_exams(
                     question_type=pq.question_type,
                     correct_answers_json=pq.correct_answers_json,
                     explanation=pq.explanation,
+                    image_data=pq.image_data,
                 )
             )
         created_exams.append(exam)

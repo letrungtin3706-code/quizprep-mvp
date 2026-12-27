@@ -106,6 +106,7 @@ class Question(Base):
     question_type = Column(String(20), nullable=False, default="single")
     correct_answers_json = Column(JSON, nullable=False)
     explanation = Column(Text, nullable=True)
+    image_data = Column(Text, nullable=True)
 
     exam = relationship("Exam", back_populates="questions")
     reports = relationship(

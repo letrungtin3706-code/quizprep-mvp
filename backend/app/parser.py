@@ -11,6 +11,8 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 import pymupdf as fitz
 
+from app.media_utils import MIN_EXTRACT_DIMENSION, compress_image_bytes_to_data_uri
+
 SECTION_HEADER_RE = re.compile(r"^(?:PHẦN|Phần)\s+\d+\s*[:\.\-]?\s*.*$", re.IGNORECASE)
 QUESTION_START_RE = re.compile(
     r"^(?:C[âa]u(?:\s+hỏi)?|Question|Bài)\s+(\d+)\s*[:\.\)\-]\s*(.*)$",
@@ -64,6 +66,7 @@ class ParsedQuestion:
     question_type: Literal["single", "multiple"]
     correct_answers_json: list[str]
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
 
 
 @dataclass
@@ -86,6 +89,7 @@ class ParsedPreviewQuestion:
     question_type: Literal["single", "multiple"]
     correct_answers: list[str] = field(default_factory=list)
     explanation: Optional[str] = None
+    image_data: Optional[str] = None
     needs_review: bool = False
     warning_reason: Optional[str] = None
 
@@ -137,6 +141,7 @@ class _DraftQuestion:
     bullet_star_answers: list[str] = field(default_factory=list)
     inline_answers: list[str] = field(default_factory=list)
     last_option_key: Optional[str] = None
+    image_data: Optional[str] = None
 
 
 @dataclass
@@ -420,8 +425,57 @@ def _extract_question_table_blocks(table: Table, q_counter_start: int) -> tuple[
     return out_blocks, q_num
 
 
+def _extract_paragraph_images(para: Paragraph, doc_part=None) -> list[str]:
+    """Extract and compress embedded Word images (a:blip / v:imagedata) inside a Paragraph."""
+    images: list[str] = []
+    seen_rids: set[str] = set()
+    rel_ids: list[str] = []
+
+    try:
+        for elem in para._element.iter():
+            tag = elem.tag or ""
+            if tag.endswith("}blip") or tag == "blip":
+                for attr_k, attr_v in elem.attrib.items():
+                    if attr_k.endswith("}embed") or attr_k == "embed":
+                        if attr_v and attr_v not in seen_rids:
+                            seen_rids.add(attr_v)
+                            rel_ids.append(attr_v)
+            elif tag.endswith("}imagedata") or tag == "imagedata":
+                for attr_k, attr_v in elem.attrib.items():
+                    if attr_k.endswith("}id") or attr_k == "id":
+                        if attr_v and attr_v not in seen_rids:
+                            seen_rids.add(attr_v)
+                            rel_ids.append(attr_v)
+    except Exception:
+        return images
+
+    part_owner = doc_part or getattr(para, "part", None)
+    if part_owner is None:
+        return images
+    rels = getattr(part_owner, "rels", {}) or {}
+    related = getattr(part_owner, "related_parts", {}) or {}
+    for rid in rel_ids:
+        target_part = None
+        if rid in rels:
+            rel = rels[rid]
+            if not getattr(rel, "is_external", False):
+                target_part = getattr(rel, "target_part", None)
+        if target_part is None:
+            target_part = related.get(rid)
+        blob = getattr(target_part, "blob", None) if target_part is not None else None
+        if not blob:
+            continue
+        try:
+            uri = compress_image_bytes_to_data_uri(blob, min_dimension=MIN_EXTRACT_DIMENSION)
+            if uri:
+                images.append(uri)
+        except Exception:
+            continue
+    return images
+
+
 def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
-    """Extract styled line blocks and tables in exact document order from a .docx payload."""
+    """Extract styled line blocks, embedded images, and tables in exact document order from a .docx payload."""
     doc = Document(BytesIO(data))
     blocks: list[tuple[str, object]] = []
     table_q_counter = 1
@@ -430,6 +484,8 @@ def _extract_docx_blocks(data: bytes) -> list[tuple[str, object]]:
             para = Paragraph(child, doc)
             for line_block in _extract_paragraph_line_blocks(para):
                 blocks.append(("line", line_block))
+            for img_uri in _extract_paragraph_images(para, doc.part):
+                blocks.append(("image", img_uri))
         elif isinstance(child, CT_Tbl):
             table = Table(child, doc)
             q_blocks, table_q_counter = _extract_question_table_blocks(table, table_q_counter)
@@ -471,12 +527,30 @@ def _rect_overlaps_highlight(span_bbox: tuple[float, float, float, float], rects
     return False
 
 
-def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
-    """Extract styled _LineBlock items from PDF using PyMuPDF color, bold flags, and highlights."""
+def is_scanned_pdf(data: bytes, min_avg_chars_per_page: float = 30.0) -> tuple[bool, int, float]:
+    """Detect whether a PDF is image-only/scanned (< 30 non-whitespace chars/page on average)."""
     doc = fitz.open(stream=data, filetype="pdf")
     try:
-        page_entries: list[tuple[dict, list[fitz.Rect]]] = []
+        page_count = len(doc)
+        if page_count == 0:
+            return False, 0, 0.0
+        total_chars = 0
+        for page in doc:
+            txt = page.get_text("text") or ""
+            total_chars += sum(1 for ch in txt if not ch.isspace())
+        avg_chars = total_chars / float(page_count)
+        return avg_chars < min_avg_chars_per_page, page_count, avg_chars
+    finally:
+        doc.close()
+
+
+def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
+    """Extract styled _LineBlock items and Y-ordered embedded images from a text-based PDF."""
+    doc = fitz.open(stream=data, filetype="pdf")
+    try:
+        page_entries: list[tuple[dict, list[fitz.Rect], list[tuple[float, str]]]] = []
         color_counts: Counter[tuple[int, int, int]] = Counter()
+        extracted_xref_cache: dict[int, Optional[str]] = {}
 
         for page in doc:
             highlight_rects: list[fitz.Rect] = []
@@ -491,8 +565,36 @@ def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
                     if 4.0 <= rect.height <= 50.0 and rect.width >= 8.0:
                         highlight_rects.append(rect)
 
+            page_images: list[tuple[float, str]] = []
+            try:
+                for img_info in page.get_image_info(xrefs=True) or []:
+                    xref = int(img_info.get("xref") or 0)
+                    bbox = img_info.get("bbox") or (0, 0, 0, 0)
+                    if xref <= 0:
+                        continue
+                    if (bbox[2] - bbox[0]) < 24 or (bbox[3] - bbox[1]) < 24:
+                        continue
+                    if xref not in extracted_xref_cache:
+                        try:
+                            extracted = doc.extract_image(xref)
+                            img_bytes = extracted.get("image") if extracted else None
+                            extracted_xref_cache[xref] = (
+                                compress_image_bytes_to_data_uri(
+                                    img_bytes, min_dimension=MIN_EXTRACT_DIMENSION
+                                )
+                                if img_bytes
+                                else None
+                            )
+                        except Exception:
+                            extracted_xref_cache[xref] = None
+                    uri = extracted_xref_cache[xref]
+                    if uri:
+                        page_images.append((float(bbox[1]), uri))
+            except Exception:
+                pass
+
             page_dict = page.get_text("dict")
-            page_entries.append((page_dict, highlight_rects))
+            page_entries.append((page_dict, highlight_rects, page_images))
 
             for block in page_dict.get("blocks", []):
                 if block.get("type") != 0:
@@ -508,7 +610,9 @@ def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
         base_rgb = color_counts.most_common(1)[0][0] if color_counts else (0, 0, 0)
         blocks: list[tuple[str, object]] = []
 
-        for page_dict, highlight_rects in page_entries:
+        for page_dict, highlight_rects, page_images in page_entries:
+            positioned: list[tuple[float, int, tuple[str, object]]] = []
+            seq = 0
             for block in page_dict.get("blocks", []):
                 if block.get("type") != 0:
                     continue
@@ -551,7 +655,17 @@ def _extract_pdf_blocks(data: bytes) -> list[tuple[str, object]]:
 
                     full_line = "".join(cur_parts)
                     if full_line.strip():
-                        blocks.append(("line", _LineBlock(text=full_line, spans=cur_spans)))
+                        line_bbox = line.get("bbox") or (0, 0, 0, 0)
+                        positioned.append((float(line_bbox[1]), seq, ("line", _LineBlock(text=full_line, spans=cur_spans))))
+                        seq += 1
+
+            for y0, img_uri in page_images:
+                positioned.append((y0, seq, ("image", img_uri)))
+                seq += 1
+
+            positioned.sort(key=lambda item: (item[0], item[1]))
+            for _, _, blk in positioned:
+                blocks.append(blk)
 
         return blocks
     finally:
@@ -928,6 +1042,7 @@ def _finalize_section(section: _SectionBuffer) -> ParsedExam:
                 question_type=question_type,
                 correct_answers_json=correct_answers,
                 explanation=explanation,
+                image_data=draft.image_data,
             )
         )
 
@@ -984,6 +1099,7 @@ def _finalize_section_for_preview(section: _SectionBuffer) -> ParsedPreviewExam:
                 question_type=q_type,
                 correct_answers=valid_answers,
                 explanation=explanation,
+                image_data=draft.image_data,
                 needs_review=needs_review,
                 warning_reason=warning_reason,
             )
@@ -1042,6 +1158,16 @@ def _parse_blocks(
     detected_h1_title: Optional[str] = None
 
     for kind, payload in blocks:
+        if kind == "image":
+            if (
+                current is not None
+                and current.zone == "questions"
+                and current.drafts
+                and current.drafts[-1].image_data is None
+            ):
+                current.drafts[-1].image_data = str(payload)
+            continue
+
         if kind == "table":
             rows = payload  # type: ignore[assignment]
             if current is None:
@@ -1218,6 +1344,16 @@ def _parse_blocks_preview(
     detected_h1_title: Optional[str] = None
 
     for kind, payload in blocks:
+        if kind == "image":
+            if (
+                current is not None
+                and current.zone == "questions"
+                and current.drafts
+                and current.drafts[-1].image_data is None
+            ):
+                current.drafts[-1].image_data = str(payload)
+            continue
+
         if kind == "table":
             rows = payload  # type: ignore[assignment]
             if current is None:
