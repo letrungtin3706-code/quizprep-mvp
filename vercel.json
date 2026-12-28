@@ -2,6 +2,18 @@
   "cleanUrls": true,
   "rewrites": [
     { "source": "/admin", "destination": "/admin.html" },
-    { "source": "/admin/", "destination": "/admin.html" }
+    { "source": "/admin/", "destination": "/admin.html" },
+    { "source": "/exams", "destination": "/index.html" },
+    { "source": "/exams/", "destination": "/index.html" },
+    { "source": "/create", "destination": "/index.html" },
+    { "source": "/create/", "destination": "/index.html" },
+    { "source": "/mix", "destination": "/index.html" },
+    { "source": "/mix/", "destination": "/index.html" },
+    { "source": "/history", "destination": "/index.html" },
+    { "source": "/history/", "destination": "/index.html" },
+    { "source": "/settings", "destination": "/index.html" },
+    { "source": "/settings/", "destination": "/index.html" },
+    { "source": "/exam/:id", "destination": "/index.html" },
+    { "source": "/exam/:id/", "destination": "/index.html" }
   ]
 }

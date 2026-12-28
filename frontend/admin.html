@@ -1,29 +1,42 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QuizPrep Admin — Không Gian Quản Trị Hệ Thống</title>
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem("quizprep_theme_v1") || "dark";
+        var resolved = pref === "auto"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+          : pref;
+        document.documentElement.setAttribute("data-theme", resolved === "light" ? "light" : "dark");
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="/assets/logo/quizprep-icon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/logo/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="16x16" href="/assets/logo/favicon-16.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/logo/apple-touch-icon.png" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#2563EB" />
+  <meta name="theme-color" content="#090914" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Lora:ital,wght@0,500;1,400;1,500&display=swap"
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=3.3" />
 </head>
-<body class="min-h-screen bg-[#FAF9F5] text-slate-900 antialiased overflow-x-hidden flex flex-col">
+<body class="qp-app min-h-screen antialiased overflow-x-hidden flex flex-col">
   <!-- ==================== GATE 1: ADMIN LOGIN ==================== -->
   <section
     id="admin-gate-view"
@@ -67,7 +80,7 @@
 
       <div class="space-y-1.5">
         <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-          Xác thực quyền <span class="font-editorial italic font-medium text-blue-600">quản trị viên</span>
+          Xác thực quyền <span class="text-indigo-500">quản trị viên</span>
         </h1>
         <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
           Nhập mã khóa quản trị (<code class="font-code text-xs bg-[#F3F1EA] px-1.5 py-0.5 rounded">ADMIN_SECRET</code>) để mở bảng điều hành thống kê realtime, quản lý bộ đề và tài khoản.
@@ -141,6 +154,14 @@
         </div>
 
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            id="btn-admin-theme"
+            type="button"
+            title="Chuyển giao diện Sáng / Tối"
+            class="px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-700 bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] whitespace-nowrap transition-colors"
+          >
+            Sáng / Tối
+          </button>
           <a
             href="/"
             class="px-2.5 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-slate-700 bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] whitespace-nowrap transition-colors"
@@ -765,6 +786,6 @@
     class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-semibold shadow-lg transition-opacity"
   ></div>
 
-  <script src="/admin.js"></script>
+  <script src="/admin.js?v=3.1"></script>
 </body>
 </html>

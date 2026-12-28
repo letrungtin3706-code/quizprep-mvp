@@ -195,7 +195,7 @@
   }
 
   async function copyShareLink(examId) {
-    const shareUrl = `${window.location.origin}/?exam=${encodeURIComponent(examId)}`;
+    const shareUrl = `${window.location.origin}/exam/${encodeURIComponent(examId)}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       showToast("Đã copy link chia sẻ đề!");
@@ -1506,6 +1506,25 @@
     $("admin-image-lightbox").addEventListener("click", (e) => {
       if (e.target === $("admin-image-lightbox")) closeAdminLightbox();
     });
+    const themeBtn = $("btn-admin-theme");
+    if (themeBtn) {
+      const syncAdminThemeLabel = () => {
+        const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+        themeBtn.textContent = cur === "light" ? "Chế độ Tối" : "Chế độ Sáng";
+      };
+      syncAdminThemeLabel();
+      themeBtn.addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+        const next = cur === "light" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", next);
+        try {
+          localStorage.setItem("quizprep_theme_v1", next);
+        } catch (_) {
+          // ignore
+        }
+        syncAdminThemeLabel();
+      });
+    }
 
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && state.adminKey) {
