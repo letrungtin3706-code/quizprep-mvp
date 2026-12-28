@@ -81,5 +81,28 @@ def serve_admin_workspace():
     return FileResponse(str(admin_html), media_type="text/html")
 
 
+SPA_ROUTES = ("/exams", "/create", "/mix", "/history", "/settings")
+
+
+def serve_spa_index():
+    """Serve the SPA entry page (frontend/index.html) for client-side routes."""
+    index_html = FRONTEND_DIR / "index.html"
+    if not index_html.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy trang ứng dụng.")
+    return FileResponse(str(index_html), media_type="text/html")
+
+
+for _spa_path in SPA_ROUTES:
+    app.add_api_route(_spa_path, serve_spa_index, methods=["GET"], include_in_schema=False)
+    app.add_api_route(f"{_spa_path}/", serve_spa_index, methods=["GET"], include_in_schema=False)
+
+
+@app.get("/exam/{exam_id}", include_in_schema=False)
+@app.get("/exam/{exam_id}/", include_in_schema=False)
+def serve_spa_exam_route(exam_id: str):
+    """Serve the SPA entry page for /exam/:id so F5 reload works without 404."""
+    return serve_spa_index()
+
+
 if FRONTEND_DIR.exists():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

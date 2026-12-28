@@ -1,113 +1,444 @@
-/* QuizPrep — Editorial Study Studio Theme */
-:root {
-  --qp-paper: #FAF9F5;
-  --qp-paper-inset: #F3F1EA;
-  --qp-surface: #FFFFFF;
-  --qp-border: #E5E2D9;
-  --qp-border-strong: #D4D0C4;
-  --qp-ink: #0F172A;
-  --qp-ink-muted: #526075;
-  --qp-blue: #2563EB;
-  --qp-blue-hover: #1D4ED8;
+/* ==========================================================================
+   QuizPrep — Midnight Studio App Shell Design System (Dual Theme: Dark / Light)
+   Font: Plus Jakarta Sans + JetBrains Mono
+   Dark Default: Canvas #090914, Shell #0E0E1D, Card #141428, Hover #1A1A34
+   Primary Accent: Indigo (#4F46E5) -> Violet (#7C3AED)
+   ========================================================================== */
+
+:root,
+html[data-theme="dark"] {
+  --qp-canvas: #090914;
+  --qp-shell: #0E0E1D;
+  --qp-card: #141428;
+  --qp-card-hover: #1A1A34;
+  --qp-inset: #0F0F22;
+  --qp-input: #0B0B1A;
+  --qp-border: rgba(255, 255, 255, 0.08);
+  --qp-border-strong: rgba(255, 255, 255, 0.16);
+  --qp-text: #F8FAFC;
+  --qp-text-muted: #94A3B8;
+  --qp-text-subtle: #64748B;
+  --qp-primary: #335FB5;
+  --qp-primary-hover: #2A509C;
+  --qp-info: #60A5FA;
   --qp-emerald: #10B981;
-  --qp-emerald-dark: #059669;
+  --qp-rose: #F43F5E;
+  --qp-amber: #F59E0B;
+  --qp-cta-bg: #335FB5;
+  --qp-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 28px -20px rgba(0, 0, 0, 0.72);
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --qp-canvas: #F8FAFC;
+  --qp-shell: #FFFFFF;
+  --qp-card: #FFFFFF;
+  --qp-card-hover: #F1F5F9;
+  --qp-inset: #F1F5F9;
+  --qp-input: #FFFFFF;
+  --qp-border: #E2E8F0;
+  --qp-border-strong: #CBD5E1;
+  --qp-text: #0F172A;
+  --qp-text-muted: #475569;
+  --qp-text-subtle: #64748B;
+  --qp-primary: #2B5EC4;
+  --qp-primary-hover: #224CA3;
+  --qp-info: #2B5EC4;
+  --qp-emerald: #059669;
+  --qp-rose: #E11D48;
+  --qp-amber: #D97706;
+  --qp-cta-bg: #2B5EC4;
+  --qp-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -16px rgba(15, 23, 42, 0.1);
+  color-scheme: light;
 }
 
 html {
   scroll-behavior: smooth;
-  font-family: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background-color: var(--qp-paper);
-  color: var(--qp-ink);
+  font-family: "Plus Jakarta Sans", "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--qp-canvas);
+  color: var(--qp-text);
 }
 
-body {
-  background-color: var(--qp-paper);
-  color: var(--qp-ink);
-}
-
-.font-editorial {
-  font-family: "Lora", Georgia, "Times New Roman", serif;
+body.qp-app {
+  background-color: var(--qp-canvas);
+  color: var(--qp-text);
 }
 
 .font-code {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-/* Warm editorial paper surfaces */
-.studio-card {
-  background-color: var(--qp-surface);
+/* ==================== APP SHELL SURFACES ==================== */
+.app-sidebar {
+  background-color: var(--qp-shell);
+  border-right: 1px solid var(--qp-border);
+}
+
+.app-topbar {
+  background-color: var(--qp-shell);
+  border-bottom: 1px solid var(--qp-border);
+}
+
+.studio-card,
+.app-card {
+  background-color: var(--qp-card);
   border: 1px solid var(--qp-border);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 10px 28px -16px rgba(15, 23, 42, 0.07);
+  box-shadow: var(--qp-shadow-card);
+}
+
+.app-card-hover {
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.app-card-hover:hover {
+  background-color: var(--qp-card-hover);
+  border-color: rgba(124, 58, 237, 0.35);
 }
 
 .studio-inset {
-  background-color: var(--qp-paper-inset);
+  background-color: var(--qp-inset);
   border: 1px solid var(--qp-border);
 }
 
-/* Stacked desk paper effect for Hero Interactive Exam Sheet (no 3D gimmicks) */
-.desk-sheet-stack {
-  position: relative;
+/* Sidebar Nav Item */
+.sidebar-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.62rem 0.85rem;
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--qp-text-muted);
+  border: 1px solid transparent;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+  text-align: left;
 }
 
-.desk-sheet-stack::before {
-  content: "";
-  position: absolute;
-  inset: 6px -6px -8px 8px;
-  border-radius: 1.5rem;
-  background-color: #EFECE2;
-  border: 1px solid #DFDBD0;
-  z-index: 0;
-  pointer-events: none;
+.sidebar-nav-btn:hover {
+  color: var(--qp-text);
+  background-color: var(--qp-card-hover);
 }
 
-.desk-sheet-front {
-  position: relative;
-  z-index: 1;
+.sidebar-nav-btn.is-active {
+  color: #ffffff;
+  background-color: var(--qp-cta-bg);
+  border-color: rgba(147, 197, 253, 0.26);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.35);
 }
 
-/* Global accessible keyboard focus indicator */
+/* Primary CTA */
+.btn-primary-cta {
+  background-color: var(--qp-cta-bg);
+  color: #ffffff;
+  border: 1px solid rgba(147, 197, 253, 0.22);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.32);
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.btn-primary-cta:hover:not(:disabled) {
+  background-color: var(--qp-primary-hover);
+  transform: translateY(-1px);
+}
+
+.btn-primary-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* High-Contrast Resume Draft Banner (Fixed contrast on BOTH Dark & Light) */
+.resume-draft-banner {
+  background-color: #131D38;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: #F8FAFC;
+}
+
+.resume-draft-banner .resume-title {
+  color: #FFFFFF;
+}
+
+.resume-draft-banner .resume-sub {
+  color: #CBD5E1;
+}
+
+html[data-theme="light"] .resume-draft-banner {
+  background: linear-gradient(135deg, #EEF2FF 0%, #F5F3FF 100%);
+  border: 1px solid #C7D2FE;
+  color: #1E1B4B;
+}
+
+html[data-theme="light"] .resume-draft-banner .resume-title {
+  color: #1E1B4B;
+}
+
+html[data-theme="light"] .resume-draft-banner .resume-sub {
+  color: #4338CA;
+}
+
+/* Focus Mode: Hide Sidebar during Exam / Study Practice / Flashcard */
+body.exam-focus-mode #app-sidebar {
+  display: none !important;
+}
+
+/* ==================== DARK THEME SEMANTIC MAPPING ====================
+   Applies ONLY under html[data-theme="dark"] so Light mode stays crisp & native!
+   ========================================================================== */
+html[data-theme="dark"] body.qp-app .bg-white {
+  background-color: var(--qp-card) !important;
+}
+
+html[data-theme="dark"] body.qp-app .bg-\[\#FAF9F5\],
+html[data-theme="dark"] body.qp-app .bg-slate-50,
+html[data-theme="dark"] body.qp-app .bg-slate-50\/50,
+html[data-theme="dark"] body.qp-app .bg-slate-50\/60 {
+  background-color: var(--qp-inset) !important;
+}
+
+html[data-theme="dark"] body.qp-app .bg-\[\#F3F1EA\],
+html[data-theme="dark"] body.qp-app .bg-\[\#EFECE2\],
+html[data-theme="dark"] body.qp-app .bg-slate-100 {
+  background-color: #1C1C38 !important;
+}
+
+html[data-theme="dark"] body.qp-app .hover\:bg-\[\#F3F1EA\]:hover,
+html[data-theme="dark"] body.qp-app .hover\:bg-\[\#EFECE2\]:hover,
+html[data-theme="dark"] body.qp-app .hover\:bg-\[\#FAF9F5\]:hover,
+html[data-theme="dark"] body.qp-app .hover\:bg-slate-50:hover,
+html[data-theme="dark"] body.qp-app .hover\:bg-slate-100:hover {
+  background-color: var(--qp-card-hover) !important;
+}
+
+html[data-theme="dark"] body.qp-app .focus\:bg-white:focus {
+  background-color: #161630 !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-\[\#E5E2D9\],
+html[data-theme="dark"] body.qp-app .border-\[\#EAE7DE\],
+html[data-theme="dark"] body.qp-app .border-\[\#EFECE2\],
+html[data-theme="dark"] body.qp-app .border-\[\#E2DFD5\],
+html[data-theme="dark"] body.qp-app .border-slate-200 {
+  border-color: var(--qp-border) !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-\[\#D8D4C8\],
+html[data-theme="dark"] body.qp-app .border-\[\#DFDBD0\],
+html[data-theme="dark"] body.qp-app .border-\[\#CFCBBE\],
+html[data-theme="dark"] body.qp-app .border-slate-300 {
+  border-color: var(--qp-border-strong) !important;
+}
+
+html[data-theme="dark"] body.qp-app .divide-\[\#EFECE2\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--qp-border) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-slate-900,
+html[data-theme="dark"] body.qp-app .text-slate-800 {
+  color: var(--qp-text) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-slate-700,
+html[data-theme="dark"] body.qp-app .text-slate-600 {
+  color: var(--qp-text-muted) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-slate-500,
+html[data-theme="dark"] body.qp-app .text-slate-400 {
+  color: var(--qp-text-subtle) !important;
+}
+
+html[data-theme="dark"] body.qp-app .hover\:text-slate-900:hover {
+  color: #FFFFFF !important;
+}
+
+/* Brand buttons & accents */
+html[data-theme="dark"] body.qp-app .bg-blue-600:not(:disabled) {
+  background-color: var(--qp-cta-bg) !important;
+}
+
+html[data-theme="dark"] body.qp-app .bg-blue-600:hover:not(:disabled) {
+  background-color: var(--qp-primary-hover) !important;
+}
+
+html[data-theme="dark"] body.qp-app .bg-blue-600:disabled {
+  background-color: #1E293B !important;
+  color: #94A3B8 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  cursor: not-allowed;
+}
+
+html[data-theme="dark"] body.qp-app .bg-blue-50,
+html[data-theme="dark"] body.qp-app .bg-blue-50\/60,
+html[data-theme="dark"] body.qp-app .bg-blue-50\/70,
+html[data-theme="dark"] body.qp-app .bg-blue-50\/80,
+html[data-theme="dark"] body.qp-app .bg-blue-50\/50 {
+  background-color: rgba(51, 95, 181, 0.16) !important;
+}
+
+html[data-theme="dark"] body.qp-app .hover\:bg-blue-100:hover {
+  background-color: rgba(51, 95, 181, 0.25) !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-blue-200 {
+  border-color: rgba(147, 197, 253, 0.3) !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-blue-600,
+html[data-theme="dark"] body.qp-app .border-blue-500 {
+  border-color: rgba(96, 165, 250, 0.55) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-blue-950,
+html[data-theme="dark"] body.qp-app .text-blue-800,
+html[data-theme="dark"] body.qp-app .text-blue-700,
+html[data-theme="dark"] body.qp-app .text-blue-600 {
+  color: #93C5FD !important;
+}
+
+html[data-theme="dark"] body.qp-app .bg-slate-900 {
+  background-color: #222244 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* Emerald (Success / Correct) */
+html[data-theme="dark"] body.qp-app .bg-emerald-50,
+html[data-theme="dark"] body.qp-app .bg-emerald-50\/50,
+html[data-theme="dark"] body.qp-app .bg-emerald-50\/60,
+html[data-theme="dark"] body.qp-app .bg-emerald-50\/70 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-emerald-200,
+html[data-theme="dark"] body.qp-app .border-emerald-500 {
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-emerald-950,
+html[data-theme="dark"] body.qp-app .text-emerald-900,
+html[data-theme="dark"] body.qp-app .text-emerald-800,
+html[data-theme="dark"] body.qp-app .text-emerald-700 {
+  color: #6EE7B7 !important;
+}
+
+/* Rose (Wrong / Danger) */
+html[data-theme="dark"] body.qp-app .bg-rose-50,
+html[data-theme="dark"] body.qp-app .bg-rose-50\/40,
+html[data-theme="dark"] body.qp-app .bg-rose-50\/70 {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+}
+
+html[data-theme="dark"] body.qp-app .bg-rose-100,
+html[data-theme="dark"] body.qp-app .bg-rose-100\/80,
+html[data-theme="dark"] body.qp-app .hover\:bg-rose-100:hover {
+  background-color: rgba(244, 63, 94, 0.24) !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-rose-200,
+html[data-theme="dark"] body.qp-app .border-rose-300,
+html[data-theme="dark"] body.qp-app .border-rose-400 {
+  border-color: rgba(244, 63, 94, 0.48) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-rose-950,
+html[data-theme="dark"] body.qp-app .text-rose-900,
+html[data-theme="dark"] body.qp-app .text-rose-800,
+html[data-theme="dark"] body.qp-app .text-rose-700 {
+  color: #FDA4AF !important;
+}
+
+/* Amber (Warning / Explanation / Flagged) */
+html[data-theme="dark"] body.qp-app .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html[data-theme="dark"] body.qp-app .hover\:bg-amber-100:hover {
+  background-color: rgba(245, 158, 11, 0.24) !important;
+}
+
+html[data-theme="dark"] body.qp-app .border-amber-200,
+html[data-theme="dark"] body.qp-app .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.44) !important;
+}
+
+html[data-theme="dark"] body.qp-app .text-amber-900,
+html[data-theme="dark"] body.qp-app .text-amber-800,
+html[data-theme="dark"] body.qp-app .text-amber-700 {
+  color: #FCD34D !important;
+}
+
+/* Form Controls */
+html[data-theme="dark"] body.qp-app input[type="text"],
+html[data-theme="dark"] body.qp-app input[type="email"],
+html[data-theme="dark"] body.qp-app input[type="password"],
+html[data-theme="dark"] body.qp-app input[type="search"],
+html[data-theme="dark"] body.qp-app input[type="number"],
+html[data-theme="dark"] body.qp-app select,
+html[data-theme="dark"] body.qp-app textarea {
+  background-color: var(--qp-input) !important;
+  color: var(--qp-text) !important;
+  border-color: var(--qp-border-strong) !important;
+}
+
+html[data-theme="dark"] body.qp-app input::placeholder,
+html[data-theme="dark"] body.qp-app textarea::placeholder {
+  color: #64748B !important;
+}
+
+html[data-theme="dark"] body.qp-app option {
+  background-color: #0E0E1D;
+  color: #F8FAFC;
+}
+
+html[data-theme="dark"] body.qp-app .katex {
+  color: #F8FAFC;
+}
+
+/* Focus Ring & Utilities */
 :focus-visible {
-  outline: 2px solid var(--qp-blue);
+  outline: 2px solid #6366F1;
   outline-offset: 2px;
 }
 
-/* Ensure long code strings or URLs never break 360px mobile layout (NFR-01) */
 .break-anywhere {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-/* Deep Focus reading measure for exam questions */
 .exam-reading-stream {
   max-width: 52rem;
 }
 
-/* Subtle custom scrollbar for question navigator */
-#exam-nav-desktop::-webkit-scrollbar,
-#exam-nav-mobile::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
 }
 
-#exam-nav-desktop::-webkit-scrollbar-thumb,
-#exam-nav-mobile::-webkit-scrollbar-thumb {
-  background-color: #cbc7bc;
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(99, 102, 241, 0.35);
   border-radius: 9999px;
 }
 
-/* Loading skeleton pulse honoring reduced-motion */
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(124, 58, 237, 0.55);
+}
+
+/* Loading skeleton honoring reduced-motion */
 @keyframes quizprepSkeletonPulse {
   0%, 100% {
-    opacity: 1;
+    opacity: 0.9;
   }
   50% {
-    opacity: 0.55;
+    opacity: 0.45;
   }
 }
 
 .quizprep-skeleton {
-  background-color: #EFECE3;
+  background-color: var(--qp-card-hover);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -116,7 +447,7 @@ body {
   }
 }
 
-/* 3D Flashcard flip (variable-height safe via CSS Grid overlap) */
+/* 3D Flashcard Flip */
 .flashcard-scene {
   perspective: 1200px;
 }
@@ -140,6 +471,9 @@ body {
 .flashcard-back {
   transform: rotateY(180deg);
   pointer-events: none;
+  background-color: #141B34 !important;
+  border: 1px solid rgba(59, 130, 246, 0.4) !important;
+  color: #F8FAFC !important;
 }
 
 .flashcard-inner.is-flipped .flashcard-front {
