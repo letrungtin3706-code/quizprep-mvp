@@ -5649,13 +5649,61 @@
       });
     }
 
+    let draggingDraftId = null;
+
     ids.forEach((eid, idx) => {
       const exam = examMap.get(Number(eid));
-      const row = el("div", "flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E5E2D9]");
+      const row = el(
+        "div",
+        "flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E5E2D9] cursor-grab active:cursor-grabbing transition-colors"
+      );
+      row.draggable = true;
+
+      row.addEventListener("dragstart", (e) => {
+        draggingDraftId = Number(eid);
+        row.classList.add("opacity-60");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(eid));
+        }
+      });
+      row.addEventListener("dragend", () => {
+        draggingDraftId = null;
+        row.classList.remove("opacity-60");
+        container.querySelectorAll("div[draggable='true']").forEach((item) => {
+          item.classList.remove("ring-2", "ring-blue-500");
+        });
+      });
+      row.addEventListener("dragover", (e) => {
+        if (!draggingDraftId || draggingDraftId === Number(eid)) return;
+        e.preventDefault();
+        row.classList.add("ring-2", "ring-blue-500");
+      });
+      row.addEventListener("dragleave", () => {
+        row.classList.remove("ring-2", "ring-blue-500");
+      });
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        row.classList.remove("ring-2", "ring-blue-500");
+        const targetId = Number(eid);
+        if (!draggingDraftId || draggingDraftId === targetId) return;
+        const copy = state.collectionDraftExamIds.map(Number);
+        const fromIdx = copy.indexOf(draggingDraftId);
+        const toIdx = copy.indexOf(targetId);
+        if (fromIdx === -1 || toIdx === -1) return;
+        copy.splice(fromIdx, 1);
+        copy.splice(toIdx, 0, draggingDraftId);
+        state.collectionDraftExamIds = copy;
+        renderCollectionModalSelectedList();
+      });
+
       const left = el("div", "flex items-center gap-2 min-w-0");
+      const handle = el("span", "text-slate-400 select-none text-xs font-bold shrink-0", "⋮⋮");
+      handle.setAttribute("title", "Kéo thả để đổi thứ tự");
+      left.appendChild(handle);
       left.appendChild(el("span", "font-code text-[11px] font-bold text-blue-700 shrink-0", `#${idx + 1}`));
       left.appendChild(
-        el("span", "text-xs font-semibold text-slate-800 truncate", exam ? `${exam.title} (${exam.total_questions} câu)` : `Bộ đề #${eid}`)
+        el("span", "text-xs font-semibold text-slate-800 truncate", exam ? exam.title : `Bộ đề #${eid}`)
       );
 
       const ctrls = el("div", "flex items-center gap-1 shrink-0");
