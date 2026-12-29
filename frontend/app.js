@@ -59,6 +59,18 @@
     currentView: "view-home",
     preMixView: "view-library",
     examsLoadedPromise: null,
+    collections: [],
+    collectionScope: "all",
+    collectionSearch: "",
+    activeCollection: null,
+    editingCollectionId: null,
+    collectionDraftExamIds: [],
+    collectionPickerSearch: "",
+    createTargetCollectionId: null,
+    createTargetCollectionTitle: "",
+    addExamsSelection: [],
+    addExamsSearch: "",
+    draggingCollectionExamId: null,
   };
 
   // ==================== DOM HELPERS (BRule-03: Strict textContent, zero innerHTML) ====================
@@ -220,6 +232,8 @@
   const VIEW_TITLES = {
     "view-home": "Tổng quan",
     "view-library": "Kho đề thi",
+    "view-collections": "Gói môn học",
+    "view-collection-detail": "Gói môn học",
     "view-create": "Tạo đề mới",
     "view-config": "Cấu hình ôn thi",
     "view-exam": "Phòng thi tập trung",
@@ -234,6 +248,7 @@
   const VIEW_TO_PATH = {
     "view-home": "/",
     "view-library": "/exams",
+    "view-collections": "/collections",
     "view-create": "/create",
     "view-history": "/history",
     "view-settings": "/settings",
@@ -242,6 +257,8 @@
   const VIEW_PAGE_TITLES = {
     "view-home": "Tổng quan — QuizPrep",
     "view-library": "Kho đề thi — QuizPrep",
+    "view-collections": "Gói môn học — QuizPrep",
+    "view-collection-detail": "Gói môn học — QuizPrep",
     "view-create": "Tạo đề mới — QuizPrep",
     "view-config": "Cấu hình ôn thi — QuizPrep",
     "view-exam": "Phòng thi tập trung — QuizPrep",
@@ -287,6 +304,8 @@
     [
       "view-home",
       "view-library",
+      "view-collections",
+      "view-collection-detail",
       "view-create",
       "view-config",
       "view-exam",
@@ -311,6 +330,8 @@
     const sideKeyMap = {
       "view-home": "home",
       "view-library": "library",
+      "view-collections": "collections",
+      "view-collection-detail": "collections",
       "view-create": "create",
       "view-history": "history",
       "view-settings": "settings",
@@ -403,6 +424,7 @@
     const map = {
       home: "side-nav-home",
       library: "side-nav-library",
+      collections: "side-nav-collections",
       create: "side-nav-create",
       mix: "side-nav-mix",
       history: "side-nav-history",
@@ -677,15 +699,33 @@
   }
 
   let toastTimer = null;
-  function showToast(message) {
+  function showToast(message, options = null) {
     const toast = $("toast-banner");
     if (!toast) return;
-    toast.textContent = message;
+    clearChildren(toast);
+    toast.appendChild(el("span", "flex-1", String(message || "")));
+
+    if (options && options.actionLabel && typeof options.onAction === "function") {
+      const actBtn = el(
+        "button",
+        "px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0 transition-colors",
+        options.actionLabel
+      );
+      actBtn.type = "button";
+      actBtn.addEventListener("click", () => {
+        if (toastTimer) clearTimeout(toastTimer);
+        toast.classList.add("hidden");
+        options.onAction();
+      });
+      toast.appendChild(actBtn);
+    }
+
     toast.classList.remove("hidden");
     if (toastTimer) clearTimeout(toastTimer);
+    const ms = (options && options.durationMs) || 2600;
     toastTimer = setTimeout(() => {
       toast.classList.add("hidden");
-    }, 2600);
+    }, ms);
   }
 
   async function copyShareLink(examId) {
@@ -706,6 +746,27 @@
       showToast("Đã copy link!");
     } catch (_) {
       showToast(`Link chia sẻ: ${shareUrl}`);
+    }
+  }
+
+  async function copyCollectionShareLink(collectionId) {
+    const shareUrl = `${window.location.origin}/collection/${encodeURIComponent(collectionId)}`;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const tmp = document.createElement("textarea");
+        tmp.value = shareUrl;
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        document.body.removeChild(tmp);
+      }
+      showToast("Đã copy link gói môn học!");
+    } catch (_) {
+      showToast(`Link gói môn học: ${shareUrl}`);
     }
   }
 
@@ -1837,6 +1898,31 @@
 
       await loadExams();
       closePreviewPanel();
+
+      // Auto-attach newly published exam(s) to target Collection if navigated via /create?collection=:id
+      const targetColId = state.createTargetCollectionId;
+      if (targetColId && createdItems.length > 0) {
+        const newExamIds = createdItems.map((it) => Number(it.exam_id)).filter((n) => Number.isFinite(n) && n > 0);
+        try {
+          await apiFetch(`/api/collections/${targetColId}/items`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ exam_ids: newExamIds }),
+          });
+          clearCreateTargetCollection();
+          $("upload-raw-text").value = "";
+          $("upload-title").value = "";
+          $("upload-subject").value = "";
+          $("upload-tags").value = "";
+          $("upload-file-input").value = "";
+          updateSelectedFile(null);
+          showToast(`Đã lưu ${createdItems.length} bộ đề mới và tự động gắn vào cuối gói!`);
+          await openCollectionDetailById(targetColId);
+          return;
+        } catch (attachErr) {
+          showToast(`Đã lưu đề nhưng chưa gắn được vào gói: ${attachErr.message}`);
+        }
+      }
 
       $("upload-success-text").textContent =
         `Xuất bản thành công ${createdItems.length} bộ đề với tổng cộng ${totalSavedQuestions} câu hỏi hợp lệ!`;
@@ -3269,6 +3355,7 @@
       if (setEmailEl) setEmailEl.textContent = state.currentUser.email || "";
       if (setBtnEl) setBtnEl.textContent = "Đăng xuất";
       if ($("tab-lib-mine")) $("tab-lib-mine").classList.remove("hidden");
+      if ($("tab-col-mine")) $("tab-col-mine").classList.remove("hidden");
 
       if (state.currentUser.avatar_url) {
         avatarEl.src = state.currentUser.avatar_url;
@@ -3292,6 +3379,8 @@
       if (setBtnEl) setBtnEl.textContent = "Đăng nhập ngay";
       if ($("tab-lib-mine")) $("tab-lib-mine").classList.add("hidden");
       if (state.libraryScope === "mine") setLibraryScope("all");
+      if ($("tab-col-mine")) $("tab-col-mine").classList.add("hidden");
+      if (state.collectionScope === "mine") setCollectionScope("all");
 
       avatarEl.removeAttribute("src");
       avatarEl.classList.add("hidden");
@@ -3300,6 +3389,12 @@
 
     if (state.exams.length > 0) {
       renderExamsGrid(getFilteredExams());
+    }
+    if (state.collections.length > 0) {
+      renderCollectionsGrid(getFilteredCollections());
+    }
+    if (state.currentView === "view-collection-detail" && state.activeCollection) {
+      renderCollectionDetail(state.activeCollection);
     }
     syncPreviewVisibilityLock();
     loadDashboardHistorySummary();
@@ -4359,12 +4454,41 @@
       showView("view-library", { skipHistory: fromPopState, replaceHistory: replace });
       return;
     }
+    if (cleanPath === "/collections") {
+      stopTimer();
+      state.activeSession = null;
+      state.practiceSession = null;
+      state.flashcardSession = null;
+      await openCollectionsView({ skipHistory: fromPopState, replaceHistory: replace });
+      return;
+    }
+    const colMatch = cleanPath.match(/^\/collection\/(\d+)$/);
+    if (colMatch) {
+      stopTimer();
+      state.activeSession = null;
+      state.practiceSession = null;
+      state.flashcardSession = null;
+      const targetColId = parseInt(colMatch[1], 10);
+      await openCollectionDetailById(targetColId, { skipHistory: fromPopState, replaceHistory: replace });
+      return;
+    }
     if (cleanPath === "/create") {
       stopTimer();
       state.activeSession = null;
       state.practiceSession = null;
       state.flashcardSession = null;
-      showView("view-create", { skipHistory: fromPopState, replaceHistory: replace });
+      const colParam = params.get("collection");
+      const targetColId = colParam ? parseInt(colParam, 10) : NaN;
+      if (Number.isFinite(targetColId) && targetColId > 0) {
+        await setCreateTargetCollection(targetColId);
+      } else {
+        clearCreateTargetCollection();
+      }
+      showView("view-create", {
+        skipHistory: fromPopState,
+        replaceHistory: replace,
+        routePath: Number.isFinite(targetColId) && targetColId > 0 ? `/create?collection=${targetColId}` : "/create",
+      });
       return;
     }
     if (cleanPath === "/mix") {
@@ -4561,7 +4685,9 @@
 
   function openMixModal(options = {}) {
     const { skipHistory = false, replaceHistory = false } = options;
-    if (VIEW_TO_PATH[state.currentView]) {
+    if (state.currentView === "view-collection-detail" && state.activeCollection) {
+      state.preMixView = "view-collection-detail";
+    } else if (VIEW_TO_PATH[state.currentView]) {
       state.preMixView = state.currentView;
     }
     $("mix-error").classList.add("hidden");
@@ -4646,6 +4772,13 @@
   function closeMixModal(silent = false) {
     $("mix-modal").classList.add("hidden");
     if (!silent && normalizePathname(window.location.pathname) === "/mix") {
+      if (state.preMixView === "view-collection-detail" && state.activeCollection) {
+        showView("view-collection-detail", {
+          routePath: `/collection/${state.activeCollection.id}`,
+          pageTitle: `${state.activeCollection.title} — QuizPrep`,
+        });
+        return;
+      }
       const returnView = state.preMixView && VIEW_TO_PATH[state.preMixView] ? state.preMixView : "view-library";
       showView(returnView);
     }
@@ -4726,6 +4859,1048 @@
       btn.disabled = false;
       btn.textContent = "Tạo đề tổng hợp & Thi ngay";
     }
+  }
+
+  // ==================== COLLECTIONS / STUDY SETS (GÓI MÔN HỌC) ====================
+  function setCollectionScope(scope) {
+    state.collectionScope = scope === "mine" && state.currentUser ? "mine" : "all";
+    const isMine = state.collectionScope === "mine";
+    if ($("tab-col-all")) {
+      $("tab-col-all").className = !isMine
+        ? "px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition-colors"
+        : "px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors";
+    }
+    if ($("tab-col-mine")) {
+      $("tab-col-mine").className = isMine
+        ? "px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition-colors"
+        : "px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors";
+    }
+    renderCollectionsGrid(getFilteredCollections());
+  }
+
+  function getFilteredCollections() {
+    const q = (state.collectionSearch || "").trim().toLowerCase();
+    return (state.collections || []).filter((col) => {
+      if (state.collectionScope === "mine") {
+        if (!state.currentUser || Number(col.owner_id) !== Number(state.currentUser.id)) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = `${col.title || ""} ${col.subject || ""} ${col.description || ""} ${col.owner_name || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  async function loadCollections() {
+    const loading = $("collections-loading");
+    const errBox = $("collections-error");
+    const grid = $("collections-grid");
+    if (!grid) return;
+
+    if (loading) loading.classList.remove("hidden");
+    if (errBox) errBox.classList.add("hidden");
+    clearChildren(grid);
+
+    try {
+      const items = await apiFetch("/api/collections");
+      state.collections = Array.isArray(items) ? items : [];
+      renderCollectionsGrid(getFilteredCollections());
+    } catch (err) {
+      if ($("collections-error-text")) {
+        $("collections-error-text").textContent = `Không thể tải gói môn học: ${err.message}`;
+      }
+      if (errBox) errBox.classList.remove("hidden");
+    } finally {
+      if (loading) loading.classList.add("hidden");
+    }
+  }
+
+  function formatVisibilityLabel(vis) {
+    if (vis === "unlisted") return "Chỉ có link";
+    if (vis === "private") return "Riêng tư";
+    return "Công khai";
+  }
+
+  function renderCollectionsGrid(collections) {
+    const grid = $("collections-grid");
+    if (!grid) return;
+    clearChildren(grid);
+
+    if (!collections || collections.length === 0) {
+      const empty = el(
+        "div",
+        "col-span-full studio-card rounded-2xl p-8 text-center space-y-3"
+      );
+      empty.appendChild(
+        el(
+          "p",
+          "text-sm font-semibold text-slate-700",
+          state.collections.length === 0
+            ? "Chưa có gói môn học nào. Hãy gom các chương của một môn vào chung 1 link chia sẻ cho lớp!"
+            : "Không tìm thấy gói môn học nào khớp với bộ lọc hiện tại."
+        )
+      );
+      if (state.collections.length === 0) {
+        const createBtn = el(
+          "button",
+          "btn-primary-cta px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold",
+          "+ Tạo gói môn học đầu tiên"
+        );
+        createBtn.type = "button";
+        createBtn.addEventListener("click", () => openCollectionModal(null));
+        empty.appendChild(createBtn);
+      }
+      grid.appendChild(empty);
+      return;
+    }
+
+    collections.forEach((col) => {
+      const isOwner = Boolean(
+        state.currentUser &&
+          col.owner_id !== null &&
+          col.owner_id !== undefined &&
+          Number(col.owner_id) === Number(state.currentUser.id)
+      );
+
+      const card = el(
+        "article",
+        "studio-card rounded-2xl p-5 hover:border-blue-400 transition-colors flex flex-col justify-between gap-4"
+      );
+
+      const top = el("div", "space-y-2.5");
+      const badges = el("div", "flex items-center flex-wrap gap-1.5");
+      badges.appendChild(
+        el(
+          "span",
+          "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200",
+          `${col.exam_count} bộ đề`
+        )
+      );
+      badges.appendChild(
+        el(
+          "span",
+          "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200",
+          `${col.total_questions} câu`
+        )
+      );
+      if (col.subject) {
+        badges.appendChild(
+          el(
+            "span",
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0]",
+            col.subject
+          )
+        );
+      }
+      if (col.visibility === "unlisted") {
+        badges.appendChild(
+          el("span", "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200", "Chỉ có link")
+        );
+      } else if (col.visibility === "private") {
+        badges.appendChild(
+          el("span", "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-300", "Riêng tư")
+        );
+      }
+      top.appendChild(badges);
+
+      top.appendChild(el("h3", "text-base font-extrabold text-slate-900 leading-snug break-anywhere", col.title));
+      top.appendChild(
+        el(
+          "p",
+          "text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2 break-anywhere",
+          col.description || "Thư mục gom các bộ đề ôn tập cùng môn học."
+        )
+      );
+      if (col.owner_name) {
+        top.appendChild(el("p", "text-[11px] text-slate-500", `Tạo bởi: ${col.owner_name}`));
+      }
+
+      const actions = el("div", "space-y-2 pt-1");
+      const openBtn = el(
+        "button",
+        "btn-primary-cta w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-center",
+        "Mở gói môn học →"
+      );
+      openBtn.type = "button";
+      openBtn.addEventListener("click", () => openCollectionDetailById(col.id));
+      actions.appendChild(openBtn);
+
+      const subActions = el("div", isOwner ? "grid grid-cols-3 gap-2" : "flex");
+      const shareBtn = el(
+        "button",
+        "w-full py-2 px-2.5 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 text-xs font-semibold border border-[#DFDBD0] transition-colors",
+        "Copy link"
+      );
+      shareBtn.type = "button";
+      shareBtn.addEventListener("click", () => copyCollectionShareLink(col.id));
+      subActions.appendChild(shareBtn);
+
+      if (isOwner) {
+        const editBtn = el(
+          "button",
+          "w-full py-2 px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors",
+          "Sửa"
+        );
+        editBtn.type = "button";
+        editBtn.addEventListener("click", async () => {
+          try {
+            const detail = await apiFetch(`/api/collections/${col.id}`);
+            openCollectionModal(detail);
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        subActions.appendChild(editBtn);
+
+        const delBtn = el(
+          "button",
+          "w-full py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold border border-rose-200 transition-colors",
+          "Xóa"
+        );
+        delBtn.type = "button";
+        delBtn.addEventListener("click", () => confirmDeleteCollection(col));
+        subActions.appendChild(delBtn);
+      }
+
+      actions.appendChild(subActions);
+      card.appendChild(top);
+      card.appendChild(actions);
+      grid.appendChild(card);
+    });
+  }
+
+  async function openCollectionsView(options = {}) {
+    showView("view-collections", {
+      skipHistory: Boolean(options.skipHistory),
+      replaceHistory: Boolean(options.replaceHistory),
+    });
+    await loadCollections();
+  }
+
+  async function openCollectionDetailById(collectionId, options = {}) {
+    if (!Number.isFinite(collectionId) || collectionId <= 0) {
+      showToast("Đường dẫn gói môn học không hợp lệ.");
+      openCollectionsView({ replaceHistory: true });
+      return;
+    }
+
+    $("collection-detail-error").classList.add("hidden");
+    $("collection-detail-loading").classList.remove("hidden");
+    clearChildren($("collection-detail-exams"));
+
+    showView("view-collection-detail", {
+      skipHistory: Boolean(options.skipHistory),
+      replaceHistory: Boolean(options.replaceHistory),
+      routePath: `/collection/${collectionId}`,
+      pageTitle: "Gói môn học — QuizPrep",
+    });
+
+    try {
+      const detail = await apiFetch(`/api/collections/${collectionId}`);
+      state.activeCollection = detail;
+      document.title = `${detail.title} — QuizPrep`;
+      if ($("topbar-view-title")) {
+        $("topbar-view-title").textContent = detail.title;
+      }
+      renderCollectionDetail(detail);
+    } catch (err) {
+      state.activeCollection = null;
+      $("collection-detail-error").textContent = err.message || "Không thể tải gói môn học này.";
+      $("collection-detail-error").classList.remove("hidden");
+    } finally {
+      $("collection-detail-loading").classList.add("hidden");
+    }
+  }
+
+  function closeAllCollectionDropdowns() {
+    if ($("collection-add-menu")) $("collection-add-menu").classList.add("hidden");
+    if ($("btn-collection-add-menu")) $("btn-collection-add-menu").setAttribute("aria-expanded", "false");
+    document.querySelectorAll(".col-exam-more-menu").forEach((m) => m.classList.add("hidden"));
+  }
+
+  async function setCreateTargetCollection(collectionId, knownTitle = "") {
+    state.createTargetCollectionId = Number(collectionId);
+    let title = knownTitle;
+    if (!title) {
+      if (state.activeCollection && Number(state.activeCollection.id) === Number(collectionId)) {
+        title = state.activeCollection.title;
+      } else {
+        try {
+          const detail = await apiFetch(`/api/collections/${collectionId}`);
+          title = detail.title;
+        } catch (_) {
+          title = `Gói #${collectionId}`;
+        }
+      }
+    }
+    state.createTargetCollectionTitle = title;
+    if ($("create-target-collection-name")) {
+      $("create-target-collection-name").textContent = title;
+    }
+    if ($("create-target-collection-banner")) {
+      $("create-target-collection-banner").classList.remove("hidden");
+    }
+  }
+
+  function clearCreateTargetCollection() {
+    state.createTargetCollectionId = null;
+    state.createTargetCollectionTitle = "";
+    if ($("create-target-collection-banner")) {
+      $("create-target-collection-banner").classList.add("hidden");
+    }
+  }
+
+  function renderCollectionDetail(col) {
+    $("collection-detail-count-badge").textContent = `${col.exam_count} bộ đề`;
+    $("collection-detail-questions-badge").textContent = `${col.total_questions} tổng câu hỏi`;
+
+    const subjBadge = $("collection-detail-subject-badge");
+    if (col.subject) {
+      subjBadge.textContent = col.subject;
+      subjBadge.classList.remove("hidden");
+    } else {
+      subjBadge.classList.add("hidden");
+    }
+
+    $("collection-detail-visibility-badge").textContent = formatVisibilityLabel(col.visibility);
+    $("collection-detail-title").textContent = col.title;
+    $("collection-detail-desc").textContent =
+      col.description || "Chọn từng bộ đề bên dưới để thi thử bấm giờ, luyện tập có AI giải thích hoặc học Flashcard.";
+
+    const metaEl = $("collection-detail-meta");
+    if (col.owner_name) {
+      metaEl.textContent = `Tạo bởi: ${col.owner_name}`;
+      metaEl.classList.remove("hidden");
+    } else {
+      metaEl.textContent = "";
+      metaEl.classList.add("hidden");
+    }
+
+    const isOwner = Boolean(
+      state.currentUser &&
+        col.owner_id !== null &&
+        col.owner_id !== undefined &&
+        Number(col.owner_id) === Number(state.currentUser.id)
+    );
+    $("collection-detail-owner-actions").classList.toggle("hidden", !isOwner);
+    if ($("collection-add-exam-wrap")) {
+      $("collection-add-exam-wrap").classList.toggle("hidden", !isOwner);
+    }
+    if ($("collection-drag-hint")) {
+      $("collection-drag-hint").classList.toggle("hidden", !isOwner || !(col.exams && col.exams.length > 1));
+    }
+
+    const listEl = $("collection-detail-exams");
+    clearChildren(listEl);
+
+    const exams = Array.isArray(col.exams) ? col.exams : [];
+    if (exams.length === 0) {
+      listEl.appendChild(
+        el(
+          "div",
+          "studio-card rounded-2xl p-6 text-center text-sm text-slate-500",
+          isOwner
+            ? "Gói môn học hiện chưa có bộ đề nào. Bấm '+ Thêm bộ đề' ở góc trên để thêm ngay!"
+            : "Gói môn học này hiện chưa có bộ đề nào hiển thị."
+        )
+      );
+      return;
+    }
+
+    exams.forEach((exam, idx) => {
+      const isExamOwner = Boolean(
+        state.currentUser &&
+          exam.owner_id !== null &&
+          exam.owner_id !== undefined &&
+          Number(exam.owner_id) === Number(state.currentUser.id)
+      );
+
+      const row = el(
+        "article",
+        "studio-card rounded-2xl p-4 sm:p-5 hover:border-blue-400 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative"
+      );
+      row.dataset.examId = String(exam.id);
+
+      if (isOwner) {
+        row.draggable = true;
+        row.addEventListener("dragstart", (e) => {
+          state.draggingCollectionExamId = Number(exam.id);
+          row.classList.add("opacity-60");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(exam.id));
+          }
+        });
+        row.addEventListener("dragend", () => {
+          state.draggingCollectionExamId = null;
+          row.classList.remove("opacity-60");
+          listEl.querySelectorAll("article").forEach((elItem) => {
+            elItem.classList.remove("ring-2", "ring-blue-500");
+          });
+        });
+        row.addEventListener("dragover", (e) => {
+          if (!state.draggingCollectionExamId || state.draggingCollectionExamId === Number(exam.id)) return;
+          e.preventDefault();
+          row.classList.add("ring-2", "ring-blue-500");
+        });
+        row.addEventListener("dragleave", () => {
+          row.classList.remove("ring-2", "ring-blue-500");
+        });
+        row.addEventListener("drop", (e) => {
+          e.preventDefault();
+          row.classList.remove("ring-2", "ring-blue-500");
+          const draggedId = state.draggingCollectionExamId;
+          const targetId = Number(exam.id);
+          if (!draggedId || draggedId === targetId) return;
+          const currentIds = (state.activeCollection.exams || []).map((ex) => Number(ex.id));
+          const fromIdx = currentIds.indexOf(draggedId);
+          const toIdx = currentIds.indexOf(targetId);
+          if (fromIdx === -1 || toIdx === -1) return;
+          currentIds.splice(fromIdx, 1);
+          currentIds.splice(toIdx, 0, draggedId);
+          reorderActiveCollectionExams(currentIds);
+        });
+      }
+
+      const left = el("div", "flex items-start gap-3 min-w-0");
+
+      if (isOwner) {
+        const dragHandle = el(
+          "span",
+          "hidden sm:inline-flex items-center justify-center w-6 h-9 text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing select-none shrink-0 mt-0.5",
+          "⋮⋮"
+        );
+        dragHandle.setAttribute("title", "Kéo thả để đổi thứ tự");
+        left.appendChild(dragHandle);
+      }
+
+      const orderNum = el(
+        "span",
+        "w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 font-code font-bold text-xs flex items-center justify-center shrink-0 mt-0.5",
+        String(idx + 1).padStart(2, "0")
+      );
+      const info = el("div", "min-w-0 space-y-1");
+      info.appendChild(el("h4", "text-sm sm:text-base font-extrabold text-slate-900 leading-snug break-anywhere", exam.title));
+      const subMeta = el("div", "flex flex-wrap items-center gap-2 text-xs text-slate-500");
+      subMeta.appendChild(el("span", "font-semibold text-blue-700", `${exam.total_questions} câu hỏi`));
+      if (exam.subject) subMeta.appendChild(el("span", "", `· ${exam.subject}`));
+      if (exam.tags) subMeta.appendChild(el("span", "", `· ${exam.tags}`));
+      info.appendChild(subMeta);
+      if (exam.description) {
+        info.appendChild(el("p", "text-xs text-slate-600 line-clamp-2 break-anywhere", exam.description));
+      }
+      left.appendChild(orderNum);
+      left.appendChild(info);
+
+      const right = el("div", "flex items-center gap-2 shrink-0 self-end sm:self-center");
+
+      if (isOwner && exams.length > 1) {
+        const moveWrap = el("div", "inline-flex items-center gap-1");
+        const upBtn = el(
+          "button",
+          "w-7 h-8 rounded-lg bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] text-xs font-bold text-slate-700 disabled:opacity-35 transition-colors",
+          "↑"
+        );
+        upBtn.type = "button";
+        upBtn.disabled = idx === 0;
+        upBtn.setAttribute("aria-label", "Di chuyển lên");
+        upBtn.addEventListener("click", () => {
+          if (idx === 0) return;
+          const ids = exams.map((ex) => Number(ex.id));
+          [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+          reorderActiveCollectionExams(ids);
+        });
+
+        const downBtn = el(
+          "button",
+          "w-7 h-8 rounded-lg bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] text-xs font-bold text-slate-700 disabled:opacity-35 transition-colors",
+          "↓"
+        );
+        downBtn.type = "button";
+        downBtn.disabled = idx === exams.length - 1;
+        downBtn.setAttribute("aria-label", "Di chuyển xuống");
+        downBtn.addEventListener("click", () => {
+          if (idx >= exams.length - 1) return;
+          const ids = exams.map((ex) => Number(ex.id));
+          [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
+          reorderActiveCollectionExams(ids);
+        });
+
+        moveWrap.appendChild(upBtn);
+        moveWrap.appendChild(downBtn);
+        right.appendChild(moveWrap);
+      }
+
+      const startBtn = el(
+        "button",
+        "btn-primary-cta px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap",
+        "Vào ôn thi"
+      );
+      startBtn.type = "button";
+      startBtn.addEventListener("click", () => openExamConfig(exam));
+      right.appendChild(startBtn);
+
+      // Compact 3-dot secondary actions menu (⋮)
+      const moreWrap = el("div", "relative");
+      const moreBtn = el(
+        "button",
+        "w-9 h-9 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 border border-[#DFDBD0] text-base font-bold flex items-center justify-center transition-colors",
+        "⋮"
+      );
+      moreBtn.type = "button";
+      moreBtn.setAttribute("aria-label", "Thao tác khác cho bộ đề này");
+
+      const menu = el(
+        "div",
+        "col-exam-more-menu hidden absolute right-0 mt-1.5 w-48 rounded-2xl bg-white border border-[#D8D4C8] shadow-xl p-1.5 z-30 space-y-0.5"
+      );
+
+      const mShare = el(
+        "button",
+        "w-full text-left px-3 py-2 rounded-xl hover:bg-[#F3F1EA] text-xs font-semibold text-slate-800 transition-colors",
+        "Chia sẻ đề này"
+      );
+      mShare.type = "button";
+      mShare.addEventListener("click", () => {
+        closeAllCollectionDropdowns();
+        copyShareLink(exam.id);
+      });
+      menu.appendChild(mShare);
+
+      const mExport = el(
+        "button",
+        "w-full text-left px-3 py-2 rounded-xl hover:bg-[#F3F1EA] text-xs font-semibold text-slate-800 transition-colors",
+        "Xuất .docx / .pdf"
+      );
+      mExport.type = "button";
+      mExport.addEventListener("click", () => {
+        closeAllCollectionDropdowns();
+        openExportModal(exam);
+      });
+      menu.appendChild(mExport);
+
+      if (isExamOwner) {
+        const mEdit = el(
+          "button",
+          "w-full text-left px-3 py-2 rounded-xl hover:bg-[#F3F1EA] text-xs font-semibold text-amber-800 transition-colors",
+          "Sửa bộ đề"
+        );
+        mEdit.type = "button";
+        mEdit.addEventListener("click", () => {
+          closeAllCollectionDropdowns();
+          openManageExam(exam.id);
+        });
+        menu.appendChild(mEdit);
+      }
+
+      if (isOwner) {
+        const mRemove = el(
+          "button",
+          "w-full text-left px-3 py-2 rounded-xl hover:bg-rose-50 text-xs font-semibold text-rose-700 transition-colors",
+          "Gỡ khỏi gói"
+        );
+        mRemove.type = "button";
+        mRemove.addEventListener("click", () => {
+          closeAllCollectionDropdowns();
+          removeExamFromActiveCollection(exam);
+        });
+        menu.appendChild(mRemove);
+      }
+
+      moreBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wasHidden = menu.classList.contains("hidden");
+        closeAllCollectionDropdowns();
+        if (wasHidden) menu.classList.remove("hidden");
+      });
+
+      moreWrap.appendChild(moreBtn);
+      moreWrap.appendChild(menu);
+      right.appendChild(moreWrap);
+
+      row.appendChild(left);
+      row.appendChild(right);
+      listEl.appendChild(row);
+    });
+  }
+
+  async function reorderActiveCollectionExams(newExamIds) {
+    if (!state.activeCollection) return;
+    const colId = state.activeCollection.id;
+    try {
+      const updated = await apiFetch(`/api/collections/${colId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exam_ids: newExamIds }),
+      });
+      state.activeCollection = updated;
+      renderCollectionDetail(updated);
+      showToast("Đã cập nhật thứ tự bộ đề!");
+    } catch (err) {
+      showToast(`Không thể đổi thứ tự: ${err.message}`);
+    }
+  }
+
+  async function removeExamFromActiveCollection(exam) {
+    if (!state.activeCollection || !exam) return;
+    const colId = state.activeCollection.id;
+    const previousOrder = (state.activeCollection.exams || []).map((e) => Number(e.id));
+
+    try {
+      const updated = await apiFetch(`/api/collections/${colId}/items/${exam.id}`, {
+        method: "DELETE",
+      });
+      state.activeCollection = updated;
+      renderCollectionDetail(updated);
+      loadCollections();
+
+      showToast(`Đã gỡ "${exam.title}" khỏi gói.`, {
+        actionLabel: "Hoàn tác",
+        durationMs: 5000,
+        onAction: async () => {
+          try {
+            const restored = await apiFetch(`/api/collections/${colId}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ exam_ids: previousOrder }),
+            });
+            state.activeCollection = restored;
+            renderCollectionDetail(restored);
+            loadCollections();
+            showToast("Đã khôi phục bộ đề về vị trí cũ!");
+          } catch (restoreErr) {
+            showToast(`Không thể hoàn tác: ${restoreErr.message}`);
+          }
+        },
+      });
+    } catch (err) {
+      showToast(`Không thể gỡ bộ đề: ${err.message}`);
+    }
+  }
+
+  async function handleDuplicateActiveCollection() {
+    if (!state.activeCollection) return;
+    if (!state.currentUser) {
+      showToast("Vui lòng đăng nhập để nhân bản gói về tài khoản riêng của bạn.");
+      openAuthModal("login");
+      return;
+    }
+    const btn = $("btn-collection-duplicate");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Đang nhân bản...";
+    }
+    try {
+      const cloned = await apiFetch(`/api/collections/${state.activeCollection.id}/duplicate`, {
+        method: "POST",
+      });
+      loadCollections();
+      showToast(`Đã nhân bản thành "${cloned.title}" về tài khoản của bạn!`);
+      await openCollectionDetailById(cloned.id);
+    } catch (err) {
+      showToast(`Không thể nhân bản gói: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Nhân bản gói";
+      }
+    }
+  }
+
+  async function openAddExamsToCollectionModal() {
+    if (!state.activeCollection) return;
+    if (state.examsLoadedPromise) {
+      try {
+        await state.examsLoadedPromise;
+      } catch (_) {
+        // continue
+      }
+    }
+    state.addExamsSelection = [];
+    state.addExamsSearch = "";
+    if ($("add-exams-search")) $("add-exams-search").value = "";
+    $("add-exams-error").classList.add("hidden");
+    renderAddExamsPicker();
+    $("collection-add-exams-modal").classList.remove("hidden");
+  }
+
+  function closeAddExamsToCollectionModal() {
+    $("collection-add-exams-modal").classList.add("hidden");
+    state.addExamsSelection = [];
+  }
+
+  function renderAddExamsPicker() {
+    const list = $("add-exams-picker-list");
+    const countEl = $("add-exams-count");
+    if (!list || !countEl) return;
+    clearChildren(list);
+
+    const existingIds = new Set(((state.activeCollection && state.activeCollection.exams) || []).map((e) => Number(e.id)));
+    const selectedSet = new Set((state.addExamsSelection || []).map(Number));
+    countEl.textContent = String(selectedSet.size);
+
+    const q = (state.addExamsSearch || "").trim().toLowerCase();
+    const candidates = (state.exams || []).filter((e) => {
+      if (existingIds.has(Number(e.id))) return false;
+      if (!q) return true;
+      const hay = `${e.title || ""} ${e.subject || ""} ${e.tags || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (candidates.length === 0) {
+      list.appendChild(
+        el(
+          "p",
+          "p-5 text-center text-xs sm:text-sm text-slate-500",
+          q ? "Không tìm thấy bộ đề nào phù hợp." : "Tất cả bộ đề hiện có đều đã nằm trong gói này."
+        )
+      );
+      return;
+    }
+
+    candidates.forEach((exam) => {
+      const id = `add-ex-chk-${exam.id}`;
+      const row = el("label", "flex items-center gap-3 px-3.5 py-2.5 bg-white hover:bg-[#FAF9F5] cursor-pointer transition-colors");
+      row.setAttribute("for", id);
+
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.id = id;
+      chk.checked = selectedSet.has(Number(exam.id));
+      chk.className = "w-4 h-4 accent-blue-600 shrink-0";
+      chk.addEventListener("change", () => {
+        const numId = Number(exam.id);
+        if (chk.checked) {
+          if (!state.addExamsSelection.includes(numId)) state.addExamsSelection.push(numId);
+        } else {
+          state.addExamsSelection = state.addExamsSelection.filter((x) => Number(x) !== numId);
+        }
+        countEl.textContent = String(state.addExamsSelection.length);
+      });
+
+      const info = el("div", "min-w-0");
+      info.appendChild(el("p", "text-xs sm:text-sm font-bold text-slate-900 truncate", exam.title));
+      info.appendChild(
+        el("p", "text-[11px] text-slate-500 truncate", `${exam.total_questions} câu${exam.subject ? ` · ${exam.subject}` : ""}`)
+      );
+      row.appendChild(chk);
+      row.appendChild(info);
+      list.appendChild(row);
+    });
+  }
+
+  async function handleConfirmAddExamsToCollection() {
+    if (!state.activeCollection) return;
+    const errBox = $("add-exams-error");
+    errBox.classList.add("hidden");
+    if (!state.addExamsSelection || state.addExamsSelection.length === 0) {
+      errBox.textContent = "Vui lòng chọn ít nhất 1 bộ đề để thêm vào gói.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    const btn = $("btn-add-exams-confirm");
+    btn.disabled = true;
+    btn.textContent = "Đang thêm...";
+    try {
+      const updated = await apiFetch(`/api/collections/${state.activeCollection.id}/items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exam_ids: state.addExamsSelection.slice() }),
+      });
+      const addedCount = state.addExamsSelection.length;
+      state.activeCollection = updated;
+      renderCollectionDetail(updated);
+      closeAddExamsToCollectionModal();
+      loadCollections();
+      showToast(`Đã thêm ${addedCount} bộ đề vào cuối gói!`);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Thêm vào gói";
+    }
+  }
+
+  function renderCollectionModalSelectedList() {
+    const container = $("collection-selected-list");
+    const countEl = $("collection-selected-count");
+    if (!container || !countEl) return;
+
+    const ids = state.collectionDraftExamIds || [];
+    countEl.textContent = String(ids.length);
+    clearChildren(container);
+
+    if (ids.length === 0) {
+      container.appendChild(
+        el("p", "text-xs text-slate-500 text-center py-2", "Chưa chọn bộ đề nào. Tích chọn ở danh sách bên dưới để thêm vào gói.")
+      );
+      return;
+    }
+
+    const examMap = new Map((state.exams || []).map((e) => [Number(e.id), e]));
+    if (state.activeCollection && Array.isArray(state.activeCollection.exams)) {
+      state.activeCollection.exams.forEach((e) => {
+        if (!examMap.has(Number(e.id))) examMap.set(Number(e.id), e);
+      });
+    }
+
+    ids.forEach((eid, idx) => {
+      const exam = examMap.get(Number(eid));
+      const row = el("div", "flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E5E2D9]");
+      const left = el("div", "flex items-center gap-2 min-w-0");
+      left.appendChild(el("span", "font-code text-[11px] font-bold text-blue-700 shrink-0", `#${idx + 1}`));
+      left.appendChild(
+        el("span", "text-xs font-semibold text-slate-800 truncate", exam ? `${exam.title} (${exam.total_questions} câu)` : `Bộ đề #${eid}`)
+      );
+
+      const ctrls = el("div", "flex items-center gap-1 shrink-0");
+      const upBtn = el("button", "px-1.5 py-0.5 rounded bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] text-[11px] font-bold text-slate-700 disabled:opacity-40", "↑");
+      upBtn.type = "button";
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", () => {
+        if (idx === 0) return;
+        const copy = state.collectionDraftExamIds.slice();
+        [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+        state.collectionDraftExamIds = copy;
+        renderCollectionModalSelectedList();
+      });
+
+      const downBtn = el("button", "px-1.5 py-0.5 rounded bg-[#FAF9F5] hover:bg-[#EFECE2] border border-[#DFDBD0] text-[11px] font-bold text-slate-700 disabled:opacity-40", "↓");
+      downBtn.type = "button";
+      downBtn.disabled = idx === ids.length - 1;
+      downBtn.addEventListener("click", () => {
+        if (idx >= ids.length - 1) return;
+        const copy = state.collectionDraftExamIds.slice();
+        [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+        state.collectionDraftExamIds = copy;
+        renderCollectionModalSelectedList();
+      });
+
+      const rmBtn = el("button", "px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-bold text-rose-700", "✕");
+      rmBtn.type = "button";
+      rmBtn.addEventListener("click", () => {
+        state.collectionDraftExamIds = state.collectionDraftExamIds.filter((id) => Number(id) !== Number(eid));
+        renderCollectionModalSelectedList();
+        renderCollectionModalPicker();
+      });
+
+      ctrls.appendChild(upBtn);
+      ctrls.appendChild(downBtn);
+      ctrls.appendChild(rmBtn);
+      row.appendChild(left);
+      row.appendChild(ctrls);
+      container.appendChild(row);
+    });
+  }
+
+  function renderCollectionModalPicker() {
+    const picker = $("collection-exams-picker");
+    if (!picker) return;
+    clearChildren(picker);
+
+    const q = (state.collectionPickerSearch || "").trim().toLowerCase();
+    const selectedSet = new Set((state.collectionDraftExamIds || []).map(Number));
+    const filtered = (state.exams || []).filter((e) => {
+      if (!q) return true;
+      const hay = `${e.title || ""} ${e.subject || ""} ${e.tags || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
+      picker.appendChild(el("p", "p-4 text-center text-xs text-slate-500", "Không tìm thấy bộ đề nào."));
+      return;
+    }
+
+    filtered.forEach((exam) => {
+      const id = `col-pick-exam-${exam.id}`;
+      const row = el("label", "flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-[#FAF9F5] cursor-pointer transition-colors");
+      row.setAttribute("for", id);
+
+      const left = el("div", "flex items-start gap-2.5 min-w-0");
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.id = id;
+      chk.checked = selectedSet.has(Number(exam.id));
+      chk.className = "mt-0.5 w-4 h-4 accent-blue-600 shrink-0";
+      chk.addEventListener("change", () => {
+        const numId = Number(exam.id);
+        if (chk.checked) {
+          if (!state.collectionDraftExamIds.includes(numId)) {
+            state.collectionDraftExamIds.push(numId);
+          }
+        } else {
+          state.collectionDraftExamIds = state.collectionDraftExamIds.filter((x) => Number(x) !== numId);
+        }
+        renderCollectionModalSelectedList();
+      });
+
+      const info = el("div", "min-w-0");
+      info.appendChild(el("p", "text-xs sm:text-sm font-bold text-slate-900 truncate", exam.title));
+      info.appendChild(
+        el("p", "text-[11px] text-slate-500 truncate", `${exam.total_questions} câu${exam.subject ? ` · ${exam.subject}` : ""}`)
+      );
+      left.appendChild(chk);
+      left.appendChild(info);
+      row.appendChild(left);
+      picker.appendChild(row);
+    });
+  }
+
+  async function openCollectionModal(editCol = null) {
+    if (state.examsLoadedPromise) {
+      try {
+        await state.examsLoadedPromise;
+      } catch (_) {
+        // continue
+      }
+    }
+    $("collection-modal-error").classList.add("hidden");
+    state.collectionPickerSearch = "";
+    if ($("collection-picker-search")) $("collection-picker-search").value = "";
+
+    const visSelect = $("collection-input-visibility");
+    const privateOpt = visSelect.querySelector('option[value="private"]');
+    if (privateOpt) {
+      privateOpt.disabled = !state.currentUser;
+    }
+
+    if (editCol) {
+      state.editingCollectionId = editCol.id;
+      $("collection-modal-title").textContent = "Chỉnh sửa gói môn học";
+      $("btn-collection-modal-submit").textContent = "Lưu thay đổi gói";
+      $("collection-input-title").value = editCol.title || "";
+      $("collection-input-subject").value = editCol.subject || "";
+      $("collection-input-desc").value = editCol.description || "";
+      visSelect.value = editCol.visibility || "unlisted";
+      state.collectionDraftExamIds = (editCol.exams || []).map((e) => Number(e.id));
+    } else {
+      state.editingCollectionId = null;
+      $("collection-modal-title").textContent = "Tạo gói môn học mới";
+      $("btn-collection-modal-submit").textContent = "Tạo gói & Lấy link chia sẻ";
+      $("collection-input-title").value = "";
+      $("collection-input-subject").value = "";
+      $("collection-input-desc").value = "";
+      visSelect.value = "unlisted";
+      state.collectionDraftExamIds = [];
+    }
+
+    renderCollectionModalSelectedList();
+    renderCollectionModalPicker();
+    $("collection-modal").classList.remove("hidden");
+  }
+
+  function closeCollectionModal() {
+    $("collection-modal").classList.add("hidden");
+    state.editingCollectionId = null;
+  }
+
+  async function handleCollectionFormSubmit(event) {
+    event.preventDefault();
+    const errBox = $("collection-modal-error");
+    errBox.classList.add("hidden");
+
+    const title = $("collection-input-title").value.trim();
+    if (!title) {
+      errBox.textContent = "Vui lòng nhập tên gói môn học.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+    if (!state.collectionDraftExamIds || state.collectionDraftExamIds.length === 0) {
+      errBox.textContent = "Vui lòng chọn ít nhất 1 bộ đề thi để thêm vào gói.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    const visibility = $("collection-input-visibility").value || "unlisted";
+    if (visibility === "private" && !state.currentUser) {
+      errBox.textContent = "Bạn cần đăng nhập để lưu gói môn học ở chế độ Riêng tư.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    const payload = {
+      title,
+      subject: $("collection-input-subject").value.trim() || null,
+      description: $("collection-input-desc").value.trim() || null,
+      visibility,
+      exam_ids: state.collectionDraftExamIds.slice(),
+    };
+
+    const btn = $("btn-collection-modal-submit");
+    const isEdit = Boolean(state.editingCollectionId);
+    const editId = state.editingCollectionId;
+    btn.disabled = true;
+    btn.textContent = isEdit ? "Đang lưu..." : "Đang tạo gói...";
+
+    try {
+      const saved = isEdit
+        ? await apiFetch(`/api/collections/${editId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          })
+        : await apiFetch("/api/collections", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+
+      closeCollectionModal();
+      loadCollections();
+      showToast(
+        isEdit
+          ? "Đã cập nhật gói môn học!"
+          : `Đã tạo gói "${saved.title}"! Copy link /collection/${saved.id} để gửi lớp.`
+      );
+      await openCollectionDetailById(saved.id);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = isEdit ? "Lưu thay đổi gói" : "Tạo gói & Lấy link chia sẻ";
+    }
+  }
+
+  function confirmDeleteCollection(col) {
+    if (!col || !col.id) return;
+    openConfirmModal(
+      "Xóa gói môn học",
+      `Chỉ xóa gói "${col.title}", không xóa các bộ đề gốc bên trong. Bạn có chắc chắn muốn xóa gói này không?`,
+      "Xóa gói",
+      async () => {
+        try {
+          await apiFetch(`/api/collections/${col.id}`, { method: "DELETE" });
+          showToast("Đã xóa gói môn học.");
+          if (state.activeCollection && Number(state.activeCollection.id) === Number(col.id)) {
+            state.activeCollection = null;
+          }
+          await openCollectionsView({ replaceHistory: true });
+        } catch (err) {
+          showToast(`Không thể xóa gói: ${err.message}`);
+        }
+      }
+    );
+  }
+
+  function openMixModalForCollection(col) {
+    if (!col || !Array.isArray(col.exams) || col.exams.length === 0) return;
+    openMixModal();
+    $("mix-exam-title").value = `Đề tổng hợp — ${col.title}`;
+    if (col.subject) $("mix-exam-subject").value = col.subject;
+    const targetIds = new Set(col.exams.map((e) => Number(e.id)));
+    document.querySelectorAll(".mix-source-row").forEach((row) => {
+      const chk = row.querySelector(".mix-source-check");
+      if (chk && targetIds.has(Number(chk.dataset.examId))) {
+        chk.checked = true;
+      }
+    });
+    updateMixTotalPreview();
   }
 
   function openExportModal(examSummary) {
@@ -4817,8 +5992,17 @@
     if ($("side-nav-library")) {
       $("side-nav-library").addEventListener("click", () => showView("view-library"));
     }
+    if ($("side-nav-collections")) {
+      $("side-nav-collections").addEventListener("click", () => openCollectionsView());
+    }
+    if ($("btn-library-open-collections")) {
+      $("btn-library-open-collections").addEventListener("click", () => openCollectionsView());
+    }
     if ($("side-nav-create")) {
-      $("side-nav-create").addEventListener("click", () => showView("view-create"));
+      $("side-nav-create").addEventListener("click", () => {
+        clearCreateTargetCollection();
+        showView("view-create");
+      });
     }
     if ($("side-nav-mix")) {
       $("side-nav-mix").addEventListener("click", () => {
@@ -4842,7 +6026,10 @@
 
     // Topbar quick actions & theme toggle
     if ($("btn-topbar-create")) {
-      $("btn-topbar-create").addEventListener("click", () => showView("view-create"));
+      $("btn-topbar-create").addEventListener("click", () => {
+        clearCreateTargetCollection();
+        showView("view-create");
+      });
     }
     if ($("btn-topbar-theme")) {
       $("btn-topbar-theme").addEventListener("click", () => {
@@ -5140,6 +6327,122 @@
     $("btn-export-cancel").addEventListener("click", closeExportModal);
     $("btn-export-download").addEventListener("click", handleExportDownload);
 
+    // Collections / Study Sets events
+    if ($("btn-open-create-collection")) {
+      $("btn-open-create-collection").addEventListener("click", () => openCollectionModal(null));
+    }
+    if ($("tab-col-all")) {
+      $("tab-col-all").addEventListener("click", () => setCollectionScope("all"));
+    }
+    if ($("tab-col-mine")) {
+      $("tab-col-mine").addEventListener("click", () => setCollectionScope("mine"));
+    }
+    if ($("collections-search-input")) {
+      $("collections-search-input").addEventListener("input", (e) => {
+        state.collectionSearch = e.target.value || "";
+        renderCollectionsGrid(getFilteredCollections());
+      });
+    }
+    if ($("btn-refresh-collections")) {
+      $("btn-refresh-collections").addEventListener("click", loadCollections);
+    }
+    if ($("btn-retry-collections")) {
+      $("btn-retry-collections").addEventListener("click", loadCollections);
+    }
+    if ($("btn-collection-back")) {
+      $("btn-collection-back").addEventListener("click", () => openCollectionsView());
+    }
+    if ($("btn-collection-share")) {
+      $("btn-collection-share").addEventListener("click", () => {
+        if (state.activeCollection) copyCollectionShareLink(state.activeCollection.id);
+      });
+    }
+    if ($("btn-collection-mix")) {
+      $("btn-collection-mix").addEventListener("click", () => {
+        if (state.activeCollection) openMixModalForCollection(state.activeCollection);
+      });
+    }
+    if ($("btn-collection-duplicate")) {
+      $("btn-collection-duplicate").addEventListener("click", handleDuplicateActiveCollection);
+    }
+    if ($("btn-collection-add-menu")) {
+      $("btn-collection-add-menu").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const menu = $("collection-add-menu");
+        if (!menu) return;
+        const wasHidden = menu.classList.contains("hidden");
+        closeAllCollectionDropdowns();
+        if (wasHidden) {
+          menu.classList.remove("hidden");
+          $("btn-collection-add-menu").setAttribute("aria-expanded", "true");
+        }
+      });
+    }
+    if ($("btn-col-add-existing")) {
+      $("btn-col-add-existing").addEventListener("click", () => {
+        closeAllCollectionDropdowns();
+        openAddExamsToCollectionModal();
+      });
+    }
+    if ($("btn-col-add-create")) {
+      $("btn-col-add-create").addEventListener("click", async () => {
+        closeAllCollectionDropdowns();
+        if (!state.activeCollection) return;
+        const colId = state.activeCollection.id;
+        await setCreateTargetCollection(colId, state.activeCollection.title);
+        showView("view-create", { routePath: `/create?collection=${colId}` });
+      });
+    }
+    if ($("btn-clear-target-collection")) {
+      $("btn-clear-target-collection").addEventListener("click", () => {
+        clearCreateTargetCollection();
+        updateRouteUrl("/create", { replace: true });
+      });
+    }
+    if ($("btn-add-exams-close")) {
+      $("btn-add-exams-close").addEventListener("click", closeAddExamsToCollectionModal);
+    }
+    if ($("btn-add-exams-cancel")) {
+      $("btn-add-exams-cancel").addEventListener("click", closeAddExamsToCollectionModal);
+    }
+    if ($("btn-add-exams-confirm")) {
+      $("btn-add-exams-confirm").addEventListener("click", handleConfirmAddExamsToCollection);
+    }
+    if ($("add-exams-search")) {
+      $("add-exams-search").addEventListener("input", (e) => {
+        state.addExamsSearch = e.target.value || "";
+        renderAddExamsPicker();
+      });
+    }
+    document.addEventListener("click", () => {
+      closeAllCollectionDropdowns();
+    });
+    if ($("btn-collection-edit")) {
+      $("btn-collection-edit").addEventListener("click", () => {
+        if (state.activeCollection) openCollectionModal(state.activeCollection);
+      });
+    }
+    if ($("btn-collection-delete")) {
+      $("btn-collection-delete").addEventListener("click", () => {
+        if (state.activeCollection) confirmDeleteCollection(state.activeCollection);
+      });
+    }
+    if ($("btn-collection-modal-close")) {
+      $("btn-collection-modal-close").addEventListener("click", closeCollectionModal);
+    }
+    if ($("btn-collection-modal-cancel")) {
+      $("btn-collection-modal-cancel").addEventListener("click", closeCollectionModal);
+    }
+    if ($("collection-picker-search")) {
+      $("collection-picker-search").addEventListener("input", (e) => {
+        state.collectionPickerSearch = e.target.value || "";
+        renderCollectionModalPicker();
+      });
+    }
+    if ($("collection-form")) {
+      $("collection-form").addEventListener("submit", handleCollectionFormSubmit);
+    }
+
     // Image Lightbox
     $("btn-lightbox-close").addEventListener("click", closeImageLightbox);
     $("image-lightbox").addEventListener("click", (e) => {
@@ -5167,6 +6470,14 @@
         }
         if (!$("auth-modal").classList.contains("hidden")) {
           closeAuthModal();
+          return;
+        }
+        if ($("collection-modal") && !$("collection-modal").classList.contains("hidden")) {
+          closeCollectionModal();
+          return;
+        }
+        if ($("collection-add-exams-modal") && !$("collection-add-exams-modal").classList.contains("hidden")) {
+          closeAddExamsToCollectionModal();
           return;
         }
       }

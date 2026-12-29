@@ -84,6 +84,14 @@ def ensure_schema_migrations(target_engine=engine) -> None:
         Base.metadata.tables["question_reports"].create(bind=target_engine, checkfirst=True)
         logger.info("Applied schema migration: created table question_reports")
 
+    if not inspector.has_table("collections") and "collections" in Base.metadata.tables:
+        Base.metadata.tables["collections"].create(bind=target_engine, checkfirst=True)
+        logger.info("Applied schema migration: created table collections")
+
+    if not inspector.has_table("collection_items") and "collection_items" in Base.metadata.tables:
+        Base.metadata.tables["collection_items"].create(bind=target_engine, checkfirst=True)
+        logger.info("Applied schema migration: created table collection_items")
+
     if not statements:
         return
 

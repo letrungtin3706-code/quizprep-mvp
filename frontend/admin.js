@@ -21,11 +21,13 @@
     adminKey: "",
     activeTab: "overview",
     exams: [],
+    collections: [],
     users: [],
     attempts: [],
     reports: [],
     reportStatusFilter: "all",
     examSearch: "",
+    collectionSearch: "",
     userSearch: "",
     uploadMode: "file",
     selectedFile: null,
@@ -352,8 +354,9 @@
   // ==================== TABS ====================
   function switchTab(tabName) {
     state.activeTab = tabName;
-    ["overview", "exams", "users", "attempts", "reports"].forEach((name) => {
-      $(`panel-${name}`).classList.toggle("hidden", name !== tabName);
+    ["overview", "exams", "collections", "users", "attempts", "reports"].forEach((name) => {
+      const panel = $(`panel-${name}`);
+      if (panel) panel.classList.toggle("hidden", name !== tabName);
     });
     document.querySelectorAll(".admin-nav-tab").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
@@ -367,7 +370,13 @@
   }
 
   async function loadAllWorkspaceData() {
-    await Promise.all([loadExamsData(), loadUsersData(), loadAttemptsData(), loadReportsData()]);
+    await Promise.all([
+      loadExamsData(),
+      loadCollectionsData(),
+      loadUsersData(),
+      loadAttemptsData(),
+      loadReportsData(),
+    ]);
     renderOverviewSnapshots();
   }
 
@@ -1480,6 +1489,15 @@
     });
 
     // Users, Attempts & Reports controls
+    if ($("admin-collection-search")) {
+      $("admin-collection-search").addEventListener("input", (e) => {
+        state.collectionSearch = e.target.value || "";
+        renderCollectionsTable();
+      });
+    }
+    if ($("btn-reload-collections")) {
+      $("btn-reload-collections").addEventListener("click", loadCollectionsData);
+    }
     $("admin-user-search").addEventListener("input", (e) => {
       state.userSearch = e.target.value || "";
       renderUsersTable();
@@ -1530,6 +1548,159 @@
       if (!document.hidden && state.adminKey) {
         refreshStats();
       }
+    });
+  }
+
+  // ==================== ADMIN COLLECTIONS CRUD ====================
+  async function copyCollectionLink(collectionId) {
+    const shareUrl = `${window.location.origin}/collection/${encodeURIComponent(collectionId)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast("Đã copy link gói môn học!");
+    } catch (_) {
+      showToast(`Link: ${shareUrl}`);
+    }
+  }
+
+  async function loadCollectionsData() {
+    try {
+      state.collections = await adminFetch("/api/admin/collections");
+      renderCollectionsTable();
+    } catch (err) {
+      showToast(`Lỗi tải gói môn học: ${err.message}`);
+    }
+  }
+
+  function renderCollectionsTable() {
+    const tbody = $("admin-collections-tbody");
+    if (!tbody) return;
+    clearChildren(tbody);
+
+    const q = (state.collectionSearch || "").trim().toLowerCase();
+    const filtered = (state.collections || []).filter((c) => {
+      if (!q) return true;
+      const hay = `${c.id} ${c.title || ""} ${c.subject || ""} ${c.owner_name || ""} ${c.owner_email || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
+      const tr = el("tr");
+      const td = el("td", "py-8 px-4 text-center text-sm text-slate-500", "Chưa có gói môn học nào khớp tìm kiếm.");
+      td.colSpan = 7;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    filtered.forEach((col) => {
+      const tr = el("tr", "hover:bg-[#FAF9F5] transition-colors");
+
+      const tdTitle = el("td", "py-3.5 px-4 max-w-xs");
+      const link = el("a", "font-bold text-slate-900 hover:text-blue-600 break-anywhere block", col.title);
+      link.href = `/collection/${col.id}`;
+      link.target = "_blank";
+      link.rel = "noopener";
+      tdTitle.appendChild(link);
+      tdTitle.appendChild(el("span", "text-[11px] font-code text-slate-400", `ID #${col.id}`));
+      tr.appendChild(tdTitle);
+
+      tr.appendChild(el("td", "py-3.5 px-3 text-xs font-semibold text-slate-700", col.subject || "—"));
+
+      const tdCount = el("td", "py-3.5 px-3 text-center whitespace-nowrap");
+      tdCount.appendChild(el("span", "font-code font-bold text-slate-800", `${col.exam_count} đề`));
+      tdCount.appendChild(el("span", "text-xs text-slate-500 block", `${col.total_questions} câu`));
+      tr.appendChild(tdCount);
+
+      const tdOwner = el("td", "py-3.5 px-3");
+      if (col.owner_name || col.owner_email) {
+        tdOwner.appendChild(el("p", "text-xs font-semibold text-slate-800", col.owner_name || "Người dùng"));
+        if (col.owner_email) {
+          tdOwner.appendChild(el("p", "text-[11px] text-slate-500", col.owner_email));
+        }
+      } else {
+        tdOwner.appendChild(
+          el("span", "px-2 py-0.5 rounded-md bg-[#F3F1EA] text-slate-600 text-[11px] font-medium", "Khách")
+        );
+      }
+      tr.appendChild(tdOwner);
+
+      // Inline visibility switcher
+      const tdVis = el("td", "py-3.5 px-3");
+      const sel = document.createElement("select");
+      sel.className = "px-2.5 py-1.5 rounded-lg border border-[#D8D4C8] bg-[#FAF9F5] text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600";
+      [
+        { value: "public", label: "Công khai" },
+        { value: "unlisted", label: "Chỉ có link" },
+        { value: "private", label: "Riêng tư" },
+      ].forEach((opt) => {
+        const o = document.createElement("option");
+        o.value = opt.value;
+        o.textContent = opt.label;
+        sel.appendChild(o);
+      });
+      sel.value = col.visibility || "public";
+      sel.addEventListener("change", async () => {
+        const prev = col.visibility;
+        const next = sel.value;
+        sel.disabled = true;
+        try {
+          await adminFetch(`/api/collections/${col.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ visibility: next }),
+          });
+          col.visibility = next;
+          showToast(`Đã đổi hiển thị gói #${col.id} sang "${sel.options[sel.selectedIndex].text}".`);
+        } catch (err) {
+          sel.value = prev;
+          showToast(`Lỗi đổi hiển thị: ${err.message}`);
+        } finally {
+          sel.disabled = false;
+        }
+      });
+      tdVis.appendChild(sel);
+      tr.appendChild(tdVis);
+
+      tr.appendChild(el("td", "py-3.5 px-3 text-xs text-slate-500 whitespace-nowrap", formatDateTimeVN(col.created_at)));
+
+      const tdAct = el("td", "py-3.5 px-4 text-right whitespace-nowrap");
+      const grp = el("div", "inline-flex items-center gap-1.5");
+
+      const copyBtn = el(
+        "button",
+        "px-2.5 py-1.5 rounded-lg bg-[#FAF9F5] hover:bg-[#EFECE2] text-slate-700 border border-[#DFDBD0] text-xs font-semibold transition-colors",
+        "Copy link"
+      );
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", () => copyCollectionLink(col.id));
+
+      const delBtn = el(
+        "button",
+        "px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors",
+        "Xóa"
+      );
+      delBtn.type = "button";
+      delBtn.addEventListener("click", () => {
+        openConfirmModal(
+          "Xóa gói môn học",
+          `Chỉ xóa gói "${col.title}" (ID #${col.id}), không xóa các bộ đề gốc bên trong. Bạn có chắc muốn xóa không?`,
+          async () => {
+            try {
+              await adminFetch(`/api/collections/${col.id}`, { method: "DELETE" });
+              showToast("Đã xóa gói môn học!");
+              await loadCollectionsData();
+            } catch (err) {
+              showToast(`Không thể xóa gói: ${err.message}`);
+            }
+          }
+        );
+      });
+
+      grp.appendChild(copyBtn);
+      grp.appendChild(delBtn);
+      tdAct.appendChild(grp);
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
     });
   }
 

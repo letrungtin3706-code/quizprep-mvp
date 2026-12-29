@@ -632,3 +632,75 @@ class ExplainQuestionResponse(BaseModel):
     question_id: int
     explanation: str
     cached: bool = False
+
+
+# ==================== COLLECTIONS / STUDY SETS ====================
+class CollectionCreateRequest(BaseModel):
+    """Request payload for creating a Subject Collection (Study Set)."""
+
+    title: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = None
+    subject: Optional[str] = Field(default=None, max_length=255)
+    visibility: VisibilityLiteral = "unlisted"
+    exam_ids: list[int] = Field(min_length=1)
+
+    @field_validator("title")
+    @classmethod
+    def clean_collection_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Tên gói môn học không được để trống.")
+        return cleaned
+
+
+class CollectionUpdateRequest(BaseModel):
+    """Request payload for updating a Collection's metadata and/or ordered exam list."""
+
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    description: Optional[str] = None
+    subject: Optional[str] = Field(default=None, max_length=255)
+    visibility: Optional[VisibilityLiteral] = None
+    exam_ids: Optional[list[int]] = None
+
+    @field_validator("title")
+    @classmethod
+    def clean_update_title(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Tên gói môn học không được để trống.")
+        return cleaned
+
+
+class CollectionSummary(BaseModel):
+    """Summary metadata for a Collection displayed in list/cards."""
+
+    id: int
+    title: str
+    description: Optional[str] = None
+    subject: Optional[str] = None
+    owner_id: Optional[int] = None
+    owner_name: Optional[str] = None
+    visibility: VisibilityLiteral = "public"
+    exam_count: int = 0
+    total_questions: int = 0
+    created_at: datetime
+
+
+class CollectionDetailResponse(CollectionSummary):
+    """Full Collection detail with ordered exams for /collection/:id."""
+
+    exams: list[ExamSummary] = Field(default_factory=list)
+
+
+class CollectionAddItemsRequest(BaseModel):
+    """Request payload for appending one or more exams to an existing Collection."""
+
+    exam_ids: list[int] = Field(min_length=1)
+
+
+class AdminCollectionItem(CollectionSummary):
+    """Collection row returned to the Admin Workspace with owner email."""
+
+    owner_email: Optional[str] = None

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -43,6 +44,7 @@ class User(Base):
 
     attempts = relationship("Attempt", back_populates="user")
     exams = relationship("Exam", back_populates="owner")
+    collections = relationship("Collection", back_populates="owner")
 
 
 class EmailOTP(Base):
@@ -88,6 +90,11 @@ class Exam(Base):
     )
     reports = relationship(
         "QuestionReport",
+        back_populates="exam",
+        cascade="all, delete-orphan",
+    )
+    collection_items = relationship(
+        "CollectionItem",
         back_populates="exam",
         cascade="all, delete-orphan",
     )
@@ -153,3 +160,42 @@ class Attempt(Base):
 
     exam = relationship("Exam", back_populates="attempts")
     user = relationship("User", back_populates="attempts")
+
+
+class Collection(Base):
+    """Represents a Subject Study Set / Collection bundling multiple exams under 1 shareable link."""
+
+    __tablename__ = "collections"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    subject = Column(String(255), nullable=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    visibility = Column(String(20), nullable=False, default="public", index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    owner = relationship("User", back_populates="collections")
+    items = relationship(
+        "CollectionItem",
+        back_populates="collection",
+        cascade="all, delete-orphan",
+        order_by="CollectionItem.order_index",
+    )
+
+
+class CollectionItem(Base):
+    """Ordered link between a Collection and an Exam."""
+
+    __tablename__ = "collection_items"
+    __table_args__ = (UniqueConstraint("collection_id", "exam_id", name="uq_collection_exam"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    collection_id = Column(
+        Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    order_index = Column(Integer, nullable=False, default=0)
+
+    collection = relationship("Collection", back_populates="items")
+    exam = relationship("Exam", back_populates="collection_items")

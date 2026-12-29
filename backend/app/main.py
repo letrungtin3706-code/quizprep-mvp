@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.database import Base, SessionLocal, engine, ensure_schema_migrations
 from app.routers.analytics import router as analytics_router
 from app.routers.auth import router as auth_router
+from app.routers.collections import router as collections_router
 from app.routers.exams import router as exams_router
 from app.routers.history import router as history_router
 from app.routers.reports import router as reports_router
@@ -60,6 +61,7 @@ app.add_middleware(
 
 app.include_router(analytics_router)
 app.include_router(auth_router)
+app.include_router(collections_router)
 app.include_router(history_router)
 app.include_router(reports_router)
 app.include_router(exams_router)
@@ -81,7 +83,7 @@ def serve_admin_workspace():
     return FileResponse(str(admin_html), media_type="text/html")
 
 
-SPA_ROUTES = ("/exams", "/create", "/mix", "/history", "/settings")
+SPA_ROUTES = ("/exams", "/collections", "/create", "/mix", "/history", "/settings")
 
 
 def serve_spa_index():
@@ -101,6 +103,13 @@ for _spa_path in SPA_ROUTES:
 @app.get("/exam/{exam_id}/", include_in_schema=False)
 def serve_spa_exam_route(exam_id: str):
     """Serve the SPA entry page for /exam/:id so F5 reload works without 404."""
+    return serve_spa_index()
+
+
+@app.get("/collection/{collection_id}", include_in_schema=False)
+@app.get("/collection/{collection_id}/", include_in_schema=False)
+def serve_spa_collection_route(collection_id: str):
+    """Serve the SPA entry page for /collection/:id so F5 reload works without 404."""
     return serve_spa_index()
 
 

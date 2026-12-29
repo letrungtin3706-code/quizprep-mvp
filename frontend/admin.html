@@ -200,6 +200,13 @@
           </button>
           <button
             type="button"
+            data-tab="collections"
+            class="admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors"
+          >
+            Gói môn học
+          </button>
+          <button
+            type="button"
             data-tab="users"
             class="admin-nav-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/60 border border-transparent whitespace-nowrap transition-colors"
           >
@@ -613,6 +620,47 @@
         </div>
       </section>
 
+      <!-- ==================== TAB PANEL 2B: COLLECTIONS MANAGEMENT ==================== -->
+      <section id="panel-collections" class="hidden space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex-1 max-w-md">
+            <label for="admin-collection-search" class="sr-only">Tìm kiếm gói môn học</label>
+            <input
+              id="admin-collection-search"
+              type="search"
+              placeholder="Tìm theo tên gói, môn học, người tạo..."
+              class="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D4C8] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+          <button
+            id="btn-reload-collections"
+            type="button"
+            class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0] text-xs sm:text-sm font-semibold self-start sm:self-auto transition-colors"
+          >
+            Tải lại
+          </button>
+        </div>
+
+        <div class="bg-white border border-[#E5E2D9] rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-[#EAE7DE] bg-[#FAF9F5] text-xs font-bold text-slate-600">
+                  <th class="py-3 px-4">Gói môn học</th>
+                  <th class="py-3 px-3">Môn học</th>
+                  <th class="py-3 px-3 text-center">Bộ đề / Câu</th>
+                  <th class="py-3 px-3">Người tạo</th>
+                  <th class="py-3 px-3">Hiển thị</th>
+                  <th class="py-3 px-3">Ngày tạo</th>
+                  <th class="py-3 px-4 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="admin-collections-tbody" class="divide-y divide-[#EFECE2] text-xs sm:text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== TAB PANEL 3: USERS MANAGEMENT ==================== -->
       <section id="panel-users" class="hidden space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -786,6 +834,6 @@
     class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-semibold shadow-lg transition-opacity"
   ></div>
 
-  <script src="/admin.js?v=3.1"></script>
+  <script src="/admin.js?v=3.2"></script>
 </body>
 </html>

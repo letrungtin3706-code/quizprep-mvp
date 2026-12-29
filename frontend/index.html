@@ -109,6 +109,13 @@
             <span>Kho đề thi</span>
           </button>
 
+          <button id="side-nav-collections" type="button" class="sidebar-nav-btn">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+            </svg>
+            <span>Gói môn học</span>
+          </button>
+
           <button id="side-nav-create" type="button" class="sidebar-nav-btn">
             <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
@@ -486,6 +493,13 @@
           </div>
           <div class="flex items-center gap-2 shrink-0 flex-wrap">
             <button
+              id="btn-library-open-collections"
+              type="button"
+              class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 bg-white hover:bg-[#F3F1EA] border border-[#DFDBD0] transition-colors"
+            >
+              Gói môn học
+            </button>
+            <button
               id="btn-open-mix-modal"
               type="button"
               class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors"
@@ -561,6 +575,216 @@
       </div>
     </section>
 
+    <!-- ==================== VIEW 1D: GÓI MÔN HỌC (COLLECTIONS LIST) ==================== -->
+    <section id="view-collections" class="hidden space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            Gói môn học (Study Sets)
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Gom nhiều bộ đề (Chương 1→6, giữa kỳ, cuối kỳ) vào 1 thư mục môn học với duy nhất 1 đường link chia sẻ cho nhóm lớp.
+          </p>
+        </div>
+        <button
+          id="btn-open-create-collection"
+          type="button"
+          class="btn-primary-cta px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold shrink-0"
+        >
+          + Tạo gói môn học
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="inline-flex rounded-xl bg-[#F3F1EA] border border-[#E5E2D9] p-1">
+          <button
+            id="tab-col-all"
+            type="button"
+            class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-sm transition-colors"
+          >
+            Tất cả gói
+          </button>
+          <button
+            id="tab-col-mine"
+            type="button"
+            class="hidden px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+          >
+            Gói của tôi
+          </button>
+        </div>
+        <div class="flex items-center gap-2 flex-1 sm:flex-initial sm:min-w-[260px]">
+          <label for="collections-search-input" class="sr-only">Tìm kiếm gói môn học</label>
+          <input
+            id="collections-search-input"
+            type="search"
+            placeholder="Tìm gói môn học..."
+            class="flex-1 px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+          />
+          <button
+            id="btn-refresh-collections"
+            type="button"
+            class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-[#F3F1EA] border border-[#DFDBD0] transition-colors shrink-0"
+          >
+            Làm mới
+          </button>
+        </div>
+      </div>
+
+      <div id="collections-loading" class="hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" aria-busy="true">
+        <div class="h-44 rounded-2xl border border-[#E5E2D9] p-5 quizprep-skeleton"></div>
+        <div class="h-44 rounded-2xl border border-[#E5E2D9] p-5 quizprep-skeleton"></div>
+        <div class="h-44 rounded-2xl border border-[#E5E2D9] p-5 quizprep-skeleton"></div>
+      </div>
+
+      <div
+        id="collections-error"
+        class="hidden bg-rose-50 border border-rose-200 text-rose-900 rounded-2xl p-4 text-sm flex items-center justify-between gap-3"
+      >
+        <span id="collections-error-text">Không thể tải danh sách gói môn học.</span>
+        <button
+          id="btn-retry-collections"
+          type="button"
+          class="px-3.5 py-1.5 rounded-xl bg-white border border-rose-300 text-rose-800 text-xs font-semibold hover:bg-rose-100 shrink-0"
+        >
+          Thử lại
+        </button>
+      </div>
+
+      <div id="collections-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"></div>
+    </section>
+
+    <!-- ==================== VIEW 1E: CHI TIẾT GÓI MÔN HỌC (/collection/:id) ==================== -->
+    <section id="view-collection-detail" class="hidden max-w-4xl mx-auto space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <button
+          id="btn-collection-back"
+          type="button"
+          class="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+        >
+          ← Tất cả gói môn học
+        </button>
+        <div id="collection-detail-owner-actions" class="hidden flex items-center gap-2">
+          <button
+            id="btn-collection-edit"
+            type="button"
+            class="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs sm:text-sm font-semibold transition-colors"
+          >
+            Sửa thông tin gói
+          </button>
+          <button
+            id="btn-collection-delete"
+            type="button"
+            class="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs sm:text-sm font-semibold transition-colors"
+          >
+            Xóa gói
+          </button>
+        </div>
+      </div>
+
+      <div class="studio-card rounded-3xl p-5 sm:p-7 space-y-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <span
+            id="collection-detail-count-badge"
+            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200"
+          ></span>
+          <span
+            id="collection-detail-questions-badge"
+            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+          ></span>
+          <span
+            id="collection-detail-subject-badge"
+            class="hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F3F1EA] text-slate-700 border border-[#DFDBD0]"
+          ></span>
+          <span
+            id="collection-detail-visibility-badge"
+            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+          ></span>
+        </div>
+
+        <div class="space-y-1.5">
+          <h2 id="collection-detail-title" class="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug break-anywhere"></h2>
+          <p id="collection-detail-desc" class="text-xs sm:text-sm text-slate-600 leading-relaxed break-anywhere"></p>
+          <p id="collection-detail-meta" class="hidden text-xs text-slate-500"></p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            id="btn-collection-share"
+            type="button"
+            class="btn-primary-cta px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold"
+          >
+            Chia sẻ gói
+          </button>
+          <button
+            id="btn-collection-mix"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-800 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors"
+          >
+            Trộn đề từ gói này
+          </button>
+          <button
+            id="btn-collection-duplicate"
+            type="button"
+            class="px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EA] text-slate-800 border border-[#DFDBD0] text-xs sm:text-sm font-semibold transition-colors"
+          >
+            Nhân bản gói
+          </button>
+        </div>
+      </div>
+
+      <div id="collection-detail-loading" class="hidden py-8 text-center text-sm text-slate-500">
+        Đang tải danh sách bộ đề trong gói...
+      </div>
+
+      <div id="collection-detail-error" class="hidden rounded-2xl bg-rose-50 border border-rose-200 p-4 text-sm text-rose-800"></div>
+
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-slate-900">
+              Danh sách bộ đề trong gói (theo thứ tự học)
+            </h3>
+            <p id="collection-drag-hint" class="hidden text-[11px] text-slate-500 mt-0.5">
+              Kéo thả hoặc bấm ↑ / ↓ để đổi thứ tự các chương.
+            </p>
+          </div>
+          <div id="collection-add-exam-wrap" class="hidden relative">
+            <button
+              id="btn-collection-add-menu"
+              type="button"
+              aria-haspopup="true"
+              aria-expanded="false"
+              class="btn-primary-cta px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold"
+            >
+              + Thêm bộ đề
+            </button>
+            <div
+              id="collection-add-menu"
+              class="hidden absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-[#D8D4C8] shadow-xl p-1.5 z-30 space-y-1"
+            >
+              <button
+                id="btn-col-add-existing"
+                type="button"
+                class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F3F1EA] transition-colors space-y-0.5"
+              >
+                <span class="block text-xs sm:text-sm font-bold text-slate-900">Chọn từ kho đề có sẵn</span>
+                <span class="block text-[11px] text-slate-500">Tìm kiếm và tick chọn nhiều bộ đề</span>
+              </button>
+              <button
+                id="btn-col-add-create"
+                type="button"
+                class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F3F1EA] transition-colors space-y-0.5"
+              >
+                <span class="block text-xs sm:text-sm font-bold text-slate-900">Tạo đề mới vào thẳng gói này</span>
+                <span class="block text-[11px] text-slate-500">Tải file / dán đề rồi tự gắn vào cuối gói</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div id="collection-detail-exams" class="space-y-3"></div>
+      </div>
+    </section>
+
     <!-- ==================== VIEW 1C: TẠO ĐỀ MỚI (UPLOAD & PARSER PREVIEW) ==================== -->
     <section id="view-create" class="hidden space-y-5">
       <div id="section-upload" class="studio-card rounded-3xl p-5 sm:p-8 space-y-5">
@@ -581,6 +805,23 @@
           >
             ↓ Tải đề cương mẫu (.docx)
           </a>
+        </div>
+
+        <!-- Target Collection Context Banner (when navigated via /create?collection=:id) -->
+        <div
+          id="create-target-collection-banner"
+          class="hidden rounded-2xl bg-blue-50 border border-blue-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5"
+        >
+          <p class="text-xs sm:text-sm font-semibold text-blue-800">
+            Bộ đề mới tạo sẽ tự động gắn vào cuối gói: <strong id="create-target-collection-name"></strong>
+          </p>
+          <button
+            id="btn-clear-target-collection"
+            type="button"
+            class="px-2.5 py-1 rounded-lg bg-white hover:bg-[#FAF9F5] text-slate-700 border border-[#D8D4C8] text-xs font-semibold transition-colors"
+          >
+            Hủy gắn gói
+          </button>
         </div>
 
         <!-- STEP 1: UPLOAD / PASTE INPUT -->
@@ -2200,6 +2441,154 @@
     </div>
   </div>
 
+  <!-- Create / Edit Collection Modal (Gói môn học) -->
+  <div id="collection-modal" role="dialog" aria-modal="true" aria-labelledby="collection-modal-title" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-xl border border-[#E5E2D9] space-y-4 my-auto">
+      <div class="flex items-center justify-between gap-2 border-b border-[#EAE7DE] pb-3">
+        <div>
+          <h3 id="collection-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">Tạo gói môn học mới</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Gom các chương và đề thi vào 1 link chia sẻ duy nhất cho cả lớp.</p>
+        </div>
+        <button id="btn-collection-modal-close" type="button" class="text-xs font-semibold text-slate-500 hover:text-slate-900 px-2 py-1 rounded-lg">
+          Đóng
+        </button>
+      </div>
+
+      <form id="collection-form" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="sm:col-span-2">
+            <label for="collection-input-title" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+              Tên gói môn học
+            </label>
+            <input
+              id="collection-input-title"
+              type="text"
+              required
+              maxlength="255"
+              placeholder="Ví dụ: Triết học Mác - Lênin (Chương 1→6 + Đề thi)"
+              class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+            />
+          </div>
+          <div>
+            <label for="collection-input-subject" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+              Môn học / Học phần (tùy chọn)
+            </label>
+            <input
+              id="collection-input-subject"
+              type="text"
+              maxlength="255"
+              placeholder="Ví dụ: Triết học Mác - Lênin"
+              class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+            />
+          </div>
+          <div>
+            <label for="collection-input-visibility" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+              Chế độ hiển thị
+            </label>
+            <select
+              id="collection-input-visibility"
+              class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+            >
+              <option value="unlisted">Chỉ người có link (Khuyên dùng cho nhóm lớp)</option>
+              <option value="public">Công khai trên danh sách Gói môn học</option>
+              <option value="private">Riêng tư (chỉ mình tôi, cần đăng nhập)</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="collection-input-desc" class="block text-xs sm:text-sm font-semibold text-slate-700 mb-1">
+              Mô tả ngắn (tùy chọn)
+            </label>
+            <textarea
+              id="collection-input-desc"
+              rows="2"
+              placeholder="Ví dụ: Tổng hợp đề cương ôn tập HK1 K22, làm lần lượt từng chương trước khi thi thử cuối kỳ."
+              class="w-full px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Selected Exams Ordered Strip -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs sm:text-sm font-semibold text-slate-800">Thứ tự bộ đề trong gói</p>
+            <span class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+              Đã chọn: <strong id="collection-selected-count" class="font-code">0</strong> bộ đề
+            </span>
+          </div>
+          <div id="collection-selected-list" class="max-h-36 overflow-y-auto space-y-1.5 rounded-2xl border border-[#E5E2D9] bg-[#FAF9F5] p-2.5"></div>
+        </div>
+
+        <!-- Exam Picker -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="collection-picker-search" class="text-xs sm:text-sm font-semibold text-slate-800">
+              Chọn bộ đề thêm vào gói
+            </label>
+            <input
+              id="collection-picker-search"
+              type="search"
+              placeholder="Lọc nhanh tên bộ đề..."
+              class="w-48 sm:w-56 px-2.5 py-1 rounded-lg border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+          <div id="collection-exams-picker" class="max-h-48 overflow-y-auto divide-y divide-[#EFECE2] rounded-2xl border border-[#E5E2D9] bg-[#FAF9F5]"></div>
+        </div>
+
+        <div id="collection-modal-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs sm:text-sm text-rose-800"></div>
+
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+          <button id="btn-collection-modal-cancel" type="button" class="px-4 py-2.5 rounded-xl border border-[#D8D4C8] bg-white hover:bg-[#FAF9F5] text-slate-700 text-sm font-medium transition-colors">
+            Hủy
+          </button>
+          <button id="btn-collection-modal-submit" type="submit" class="btn-primary-cta px-5 py-2.5 rounded-xl text-sm font-semibold">
+            Tạo gói &amp; Lấy link chia sẻ
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Quick Add Existing Exams to Collection Modal -->
+  <div id="collection-add-exams-modal" role="dialog" aria-modal="true" aria-labelledby="collection-add-modal-title" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-[#E5E2D9] space-y-4 my-auto">
+      <div class="flex items-center justify-between gap-2 border-b border-[#EAE7DE] pb-3">
+        <div>
+          <h3 id="collection-add-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">Thêm bộ đề vào gói</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Chọn nhanh một hoặc nhiều bộ đề từ kho để gắn vào cuối gói này.</p>
+        </div>
+        <button id="btn-add-exams-close" type="button" class="text-xs font-semibold text-slate-500 hover:text-slate-900 px-2 py-1 rounded-lg">
+          Đóng
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-2">
+        <label for="add-exams-search" class="sr-only">Tìm kiếm bộ đề</label>
+        <input
+          id="add-exams-search"
+          type="search"
+          placeholder="Tìm theo tên bộ đề, môn học..."
+          class="flex-1 px-3.5 py-2 rounded-xl border border-[#D8D4C8] bg-[#FAF9F5] focus:bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+        />
+        <span class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-full shrink-0">
+          Chọn thêm: <strong id="add-exams-count" class="font-code">0</strong>
+        </span>
+      </div>
+
+      <div id="add-exams-picker-list" class="max-h-64 overflow-y-auto divide-y divide-[#EFECE2] rounded-2xl border border-[#E5E2D9] bg-[#FAF9F5]"></div>
+
+      <div id="add-exams-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800"></div>
+
+      <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+        <button id="btn-add-exams-cancel" type="button" class="px-4 py-2 rounded-xl border border-[#D8D4C8] bg-white hover:bg-[#FAF9F5] text-slate-700 text-sm font-medium transition-colors">
+          Hủy
+        </button>
+        <button id="btn-add-exams-confirm" type="button" class="btn-primary-cta px-5 py-2 rounded-xl text-sm font-semibold">
+          Thêm vào gói
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Export Exam Modal (.docx / .pdf) -->
   <div id="export-modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
     <div class="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-[#E5E2D9] space-y-4">
@@ -2260,12 +2649,12 @@
     </div>
   </div>
 
-  <!-- Toast notification (v1.3) -->
+  <!-- Toast notification (with optional Undo action) -->
   <div
     id="toast-banner"
-    class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-semibold shadow-lg transition-opacity"
+    class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-semibold shadow-lg transition-opacity flex items-center gap-3 max-w-md"
   ></div>
 
-  <script src="/app.js?v=3.2"></script>
+  <script src="/app.js?v=3.4"></script>
 </body>
 </html>

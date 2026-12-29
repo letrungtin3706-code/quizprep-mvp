@@ -63,7 +63,19 @@ def asgi_get(asgi_app, path: str) -> tuple[int, dict[str, str], bytes]:
 
 class TestSpaRoutingFallback(unittest.TestCase):
     def test_spa_routes_return_index_html(self):
-        for path in ("/", "/exams", "/create", "/mix", "/history", "/settings", "/exam/1", "/exam/12/"):
+        for path in (
+            "/",
+            "/exams",
+            "/collections",
+            "/create",
+            "/mix",
+            "/history",
+            "/settings",
+            "/exam/1",
+            "/exam/12/",
+            "/collection/1",
+            "/collection/5/",
+        ):
             status, headers, body = asgi_get(app, path)
             text = body.decode("utf-8", errors="replace")
             self.assertEqual(status, 200, f"Expected 200 for {path}, got {status}")
