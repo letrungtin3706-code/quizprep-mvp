@@ -939,15 +939,24 @@
             <ul class="mt-2 space-y-1 list-disc list-inside text-xs leading-relaxed">
               <li>Tách nhiều học phần tự động nếu có dòng <code class="font-code bg-[#FAF9F5] px-1 rounded">PHẦN 1: ...</code>, <code class="font-code bg-[#FAF9F5] px-1 rounded">PHẦN 2: ...</code>.</li>
               <li>Nhận diện linh hoạt <code class="font-code bg-[#FAF9F5] px-1 rounded">Câu 1.</code>, <code class="font-code bg-[#FAF9F5] px-1 rounded">**Câu 1:**</code>, <code class="font-code bg-[#FAF9F5] px-1 rounded">1.</code> và cả phương án chữ thường <code class="font-code bg-[#FAF9F5] px-1 rounded">- a.</code>, <code class="font-code bg-[#FAF9F5] px-1 rounded">* b.</code>.</li>
-              <li>Đọc được cả bảng đáp án Markdown (<code class="font-code bg-[#FAF9F5] px-1 rounded">| 1 | C |</code>), dạng <code class="font-code bg-[#FAF9F5] px-1 rounded">1.D | 2.B</code> lẫn chuỗi đáp án copy dính liền <code class="font-code bg-[#FAF9F5] px-1 rounded">1c2d3a...</code>.</li>
+              <li>Đọc được cả bảng đáp án Markdown (<code class="font-code bg-[#FAF9F5] px-1 rounded">| 1 | C |</code>), bảng 3 cột kèm giải thích (<code class="font-code bg-[#FAF9F5] px-1 rounded">| Câu | Đáp án | Giải thích |</code>), dạng <code class="font-code bg-[#FAF9F5] px-1 rounded">1.D | 2.B</code> lẫn chuỗi đáp án copy dính liền <code class="font-code bg-[#FAF9F5] px-1 rounded">1c2d3a...</code>.</li>
             </ul>
           </details>
 
-          <div class="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <label for="upload-ai-fallback" class="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-600 cursor-pointer select-none">
+              <input
+                id="upload-ai-fallback"
+                type="checkbox"
+                checked
+                class="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>Tự động dùng AI dự phòng nếu đề quá phức tạp <span class="text-slate-400">(đề chuẩn tốn 0 token)</span></span>
+            </label>
             <button
               id="btn-upload-submit"
               type="submit"
-              class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-semibold shadow-sm transition-colors flex items-center justify-center gap-2"
+              class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm font-semibold shadow-sm transition-colors flex items-center justify-center gap-2 shrink-0"
             >
               <span id="upload-submit-label">Phân tích &amp; Xem trước</span>
             </button>
@@ -985,6 +994,13 @@
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              <button
+                id="btn-preview-ai-fix"
+                type="button"
+                class="hidden px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+              >
+                Sửa nhanh câu lỗi bằng AI
+              </button>
               <button
                 id="btn-preview-filter-errors"
                 type="button"

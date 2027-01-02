@@ -1282,6 +1282,12 @@
     if (customSubject) formData.append("subject", customSubject);
     if (customTags) formData.append("tags", customTags);
 
+    const aiFallbackEl = $("upload-ai-fallback");
+    if (aiFallbackEl) {
+      formData.append("use_ai_fallback", aiFallbackEl.checked ? "true" : "false");
+    }
+
+    let rawSourceText = "";
     if (state.uploadMode === "file") {
       const file = state.selectedFile;
       if (!file) {
@@ -1308,6 +1314,7 @@
         showUploadError("Vui lòng dán nội dung đề cương vào ô văn bản.");
         return;
       }
+      rawSourceText = rawText;
       formData.append("raw_text", rawText);
     }
 
@@ -1321,7 +1328,7 @@
         body: formData,
       });
 
-      openPreviewPanel(res, customTitle, customSubject, customTags);
+      openPreviewPanel(res, customTitle, customSubject, customTags, rawSourceText);
     } catch (err) {
       showUploadError(err.message);
     } finally {
@@ -1382,7 +1389,7 @@
     return state.previewState.parts[state.previewState.activePartIndex] || state.previewState.parts[0];
   }
 
-  function openPreviewPanel(res, customTitle, customSubject, customTags) {
+  function openPreviewPanel(res, customTitle, customSubject, customTags, rawSourceText = "") {
     const rawParts = Array.isArray(res.parts) && res.parts.length > 0
       ? res.parts
       : [{ title: res.suggested_title || "Bộ đề mới", description: null, questions: res.questions || [], warnings: res.warnings || [] }];
@@ -1424,6 +1431,8 @@
       filterOnlyErrors: false,
       warnings: Array.isArray(res.warnings) ? res.warnings.slice() : [],
       nextLocalId,
+      rawSourceText: rawSourceText || "",
+      usedAi: Boolean(res.used_ai),
     };
 
     $("preview-exam-subject").value = customSubject || "";
@@ -1466,6 +1475,94 @@
     filterBtn.className = active
       ? "px-3 py-1.5 rounded-xl bg-rose-600 text-white border border-rose-600 text-xs font-semibold transition-colors"
       : "px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors";
+
+    const aiFixBtn = $("btn-preview-ai-fix");
+    if (aiFixBtn) {
+      if (reviewCount > 0) {
+        aiFixBtn.classList.remove("hidden");
+        if (!aiFixBtn.disabled) {
+          aiFixBtn.textContent = `Sửa nhanh ${reviewCount} câu lỗi bằng AI`;
+        }
+      } else {
+        aiFixBtn.classList.add("hidden");
+      }
+    }
+  }
+
+  async function handlePreviewAiFix() {
+    const part = getActivePreviewPart();
+    if (!part) return;
+    const brokenPayload = [];
+    part.questions.forEach((q, idx) => {
+      if (q.needs_review) {
+        const cleanOpts = {};
+        Object.entries(q.options || {}).forEach(([k, v]) => {
+          const val = String(v || "").trim();
+          if (val) cleanOpts[k] = val;
+        });
+        brokenPayload.push({
+          index: idx,
+          content: q.content || "",
+          options: cleanOpts,
+          correct_answers: Array.isArray(q.correct_answers) ? q.correct_answers : [],
+          explanation: (q.explanation || "").trim() || null,
+          warning_reason: q.warning_reason || null,
+        });
+      }
+    });
+
+    if (brokenPayload.length === 0) {
+      showToast("Không có câu lỗi nào cần AI sửa.");
+      return;
+    }
+
+    const aiFixBtn = $("btn-preview-ai-fix");
+    aiFixBtn.disabled = true;
+    aiFixBtn.textContent = `Đang nhờ AI sửa ${brokenPayload.length} câu lỗi...`;
+
+    try {
+      const res = await apiFetch("/api/exams/ai-fix-questions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questions: brokenPayload.slice(0, 40),
+          raw_context: (state.previewState && state.previewState.rawSourceText) || null,
+        }),
+      });
+
+      const fixedItems = Array.isArray(res.fixed_questions) ? res.fixed_questions : [];
+      let fixedCount = 0;
+      fixedItems.forEach((item) => {
+        const target = part.questions[item.index];
+        if (!target) return;
+        if (item.content && item.content.trim()) target.content = item.content.trim();
+        if (item.options && typeof item.options === "object" && Object.keys(item.options).length >= 2) {
+          target.options = Object.assign({ A: "", B: "", C: "", D: "" }, item.options);
+        }
+        if (Array.isArray(item.correct_answers) && item.correct_answers.length > 0) {
+          target.correct_answers = item.correct_answers.slice();
+        }
+        if (item.explanation && item.explanation.trim()) {
+          target.explanation = item.explanation.trim();
+        }
+        if (validatePreviewQuestion(target)) {
+          fixedCount += 1;
+        }
+      });
+
+      aiFixBtn.disabled = false;
+      updatePreviewStatsOnly();
+      renderPreviewQuestions();
+      showToast(
+        fixedCount > 0
+          ? `AI đã sửa xong ${fixedCount}/${brokenPayload.length} câu lỗi. Hãy kiểm tra lại trước khi xuất bản!`
+          : "AI chưa thể tự xác định đáp án cho các câu lỗi. Bạn vui lòng tick chọn thủ công."
+      );
+    } catch (err) {
+      aiFixBtn.disabled = false;
+      updatePreviewStatsOnly();
+      showToast(err.message);
+    }
   }
 
   function renderPreviewPanel() {
@@ -6215,6 +6312,9 @@
 
     // Parser Preview & Quick Edit (Step 2)
     $("btn-preview-back").addEventListener("click", closePreviewPanel);
+    if ($("btn-preview-ai-fix")) {
+      $("btn-preview-ai-fix").addEventListener("click", handlePreviewAiFix);
+    }
     $("btn-preview-filter-errors").addEventListener("click", () => {
       if (!state.previewState) return;
       state.previewState.filterOnlyErrors = !state.previewState.filterOnlyErrors;

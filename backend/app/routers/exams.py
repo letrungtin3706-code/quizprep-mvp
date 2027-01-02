@@ -7,7 +7,12 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.ai_explain import extract_client_ip, generate_question_explanation
+from app.ai_explain import (
+    extract_client_ip,
+    generate_question_explanation,
+    get_gemini_explain_config,
+)
+from app.ai_parser import ai_fix_broken_questions, ai_parse_full_text
 from app.auth_utils import (
     ADMIN_ACTOR,
     get_optional_actor,
@@ -36,6 +41,9 @@ from app.parser import (
 )
 from app.vision_ocr import ocr_scanned_pdf_to_preview
 from app.schemas import (
+    AiFixQuestionOutput,
+    AiFixQuestionsRequest,
+    AiFixQuestionsResponse,
     AttemptResultResponse,
     CheckAnswerRequest,
     CheckAnswerResponse,
@@ -231,6 +239,7 @@ async def parse_exam_preview(
     file: Optional[UploadFile] = File(default=None),
     raw_text: Optional[str] = Form(default=None),
     title: Optional[str] = Form(default=None),
+    use_ai_fallback: bool = Form(default=True),
 ):
     """Parse an uploaded file or pasted text for interactive preview WITHOUT saving to DB."""
     has_file = file is not None and bool(file.filename)
@@ -243,6 +252,11 @@ async def parse_exam_preview(
         )
 
     preview_sections: list[ParsedPreviewExam] = []
+    fallback_source_text: Optional[str] = None
+    custom_title = title.strip() if title and title.strip() else None
+    fallback_title = custom_title or "Đề thi dán trực tiếp"
+    used_ai = False
+
     if has_file:
         assert file is not None and file.filename is not None
         ext = Path(file.filename).suffix.lower()
@@ -264,7 +278,6 @@ async def parse_exam_preview(
                 detail="File tải lên rỗng. Vui lòng kiểm tra lại nội dung đề cương.",
             )
 
-        custom_title = title.strip() if title and title.strip() else None
         fallback_title = custom_title or Path(file.filename).stem
         if ext == ".docx":
             try:
@@ -273,6 +286,11 @@ async def parse_exam_preview(
                     default_title=fallback_title,
                     custom_title=custom_title,
                 )
+                if not any(sec.questions for sec in preview_sections):
+                    from docx import Document as _DocxDoc
+                    from io import BytesIO as _BytesIO
+                    _d = _DocxDoc(_BytesIO(content_bytes))
+                    fallback_source_text = "\n".join(p.text for p in _d.paragraphs if p.text.strip())
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -287,12 +305,20 @@ async def parse_exam_preview(
                         default_title=fallback_title,
                         custom_title=custom_title,
                     )
+                    used_ai = True
                 else:
                     preview_sections = parse_pdf_bytes_preview(
                         content_bytes,
                         default_title=fallback_title,
                         custom_title=custom_title,
                     )
+                    if not any(sec.questions for sec in preview_sections):
+                        import pymupdf as _fitz
+                        _doc = _fitz.open(stream=content_bytes, filetype="pdf")
+                        try:
+                            fallback_source_text = "\n".join(p.get_text("text") or "" for p in _doc)
+                        finally:
+                            _doc.close()
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -310,6 +336,7 @@ async def parse_exam_preview(
                 ) from exc
         else:
             decoded = _decode_text_bytes(content_bytes)
+            fallback_source_text = decoded
             preview_sections = parse_text_preview(
                 decoded,
                 default_title=fallback_title,
@@ -322,8 +349,7 @@ async def parse_exam_preview(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="Nội dung văn bản vượt quá giới hạn tối đa 2MB.",
             )
-        custom_title = title.strip() if title and title.strip() else None
-        fallback_title = custom_title or "Đề thi dán trực tiếp"
+        fallback_source_text = raw_text
         preview_sections = parse_text_preview(
             raw_text,
             default_title=fallback_title,
@@ -331,6 +357,34 @@ async def parse_exam_preview(
         )
 
     non_empty_parts = [sec for sec in preview_sections if len(sec.questions) > 0]
+
+    # Option 2 Hybrid Fallback: only invoke AI if Rule-Based found 0 questions (or < 30% valid on >= 3 items)
+    total_rb_q = sum(len(sec.questions) for sec in non_empty_parts)
+    total_rb_review = sum(sec.review_count for sec in non_empty_parts)
+    rb_valid_ratio = ((total_rb_q - total_rb_review) / total_rb_q) if total_rb_q > 0 else 0.0
+    needs_ai_fallback = (total_rb_q == 0) or (total_rb_q >= 3 and rb_valid_ratio < 0.3)
+
+    if (
+        use_ai_fallback
+        and not used_ai
+        and needs_ai_fallback
+        and fallback_source_text
+        and fallback_source_text.strip()
+        and bool(get_gemini_explain_config()[0])
+    ):
+        try:
+            ai_sec, _ai_cached = ai_parse_full_text(
+                fallback_source_text,
+                default_title=fallback_title,
+                custom_title=custom_title,
+            )
+            if ai_sec.questions:
+                non_empty_parts = [ai_sec]
+                used_ai = True
+        except HTTPException:
+            # Keep Rule-Based result (or fall through to 400 if empty) when AI fails
+            pass
+
     if not non_empty_parts:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -400,6 +454,21 @@ async def parse_exam_preview(
         warnings=all_warnings,
         total_questions=len(flat_questions),
         review_count=total_review,
+        used_ai=used_ai,
+    )
+
+
+@router.post("/exams/ai-fix-questions", response_model=AiFixQuestionsResponse)
+def ai_fix_preview_questions(payload: AiFixQuestionsRequest):
+    """Surgical AI: repair ONLY the broken/needs_review questions from Parser Preview."""
+    broken_dicts = [q.model_dump() for q in payload.questions]
+    fixed_list, cached = ai_fix_broken_questions(
+        broken_questions=broken_dicts,
+        raw_context=payload.raw_context,
+    )
+    return AiFixQuestionsResponse(
+        fixed_questions=[AiFixQuestionOutput(**item) for item in fixed_list],
+        cached=cached,
     )
 
 

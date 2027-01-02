@@ -30,7 +30,7 @@ INLINE_ANSWER_RE = re.compile(
     re.IGNORECASE,
 )
 INLINE_EXPLANATION_RE = re.compile(
-    r"^(?:[💡📌📝\-\*])?\s*(?:Giải\s+thích|Explanation)\s*[:\-]\s*(.+)$",
+    r"^(?:[💡📌📝\-\*])?\s*(?:Giải\s+thích|Explanation|Lý\s+do|Hướng\s+dẫn|Ghi\s+chú|Note)\s*[:\-]\s*(.+)$",
     re.IGNORECASE,
 )
 ANSWER_HEADER_RE = re.compile(
@@ -45,8 +45,18 @@ EXPLANATION_HEADER_RE = re.compile(
     r"^(?:Lưu\s+ý\s+đối\s+chiếu|Lưu\s+ý|Giải\s+thích)\b", re.IGNORECASE
 )
 EXPLANATION_ITEM_RE = re.compile(
-    r"^[•\-\*]?\s*C[âa]u\s+(\d+)\s*[:\.\-]\s*(.+)$", re.IGNORECASE
+    r"^[•\-\*]?\s*(?:C[âa]u\s+)?(\d+)\s*[:\.\-\)]\s*(.+)$", re.IGNORECASE
 )
+ANSWER_LINE_WITH_EXP_RE = re.compile(
+    r"^(?:C[âa]u\s*)?(\d+)\s*[:\.\-\)]\s*([A-Fa-f](?:\s*[,&/]\s*[A-Fa-f])*)\s*(?:(?:\s*[\-\–\—]\s*|\.\s+|\:\s+)(?:(?:Giải\s+thích|Lý\s+do|Ghi\s+chú|Explanation)\s*[:\-]\s*)?(.+)|\(([^)]+)\)\s*)$",
+    re.IGNORECASE,
+)
+TABLE_HEADER_CELL_RE = re.compile(
+    r"^(?:Câu(?:\s*hỏi)?|Đáp\s*án(?:\s*đúng)?|Giải\s*thích(?:\s*chi\s*tiết)?|Ghi\s*chú|Lý\s*do|Hướng\s*dẫn|Note|Explanation|STT)$",
+    re.IGNORECASE,
+)
+MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+MD_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 ANSWER_PAIR_TEXT_RE = re.compile(
     r"(?:C[âa]u\s*)?(\d+)\s*[:\.\-\)]\s*([A-Fa-f\*,\s&/]+?)(?=(?:\s+(?:C[âa]u\s*)?\d+\s*[:\.\-\)])|$)",
     re.IGNORECASE,
@@ -160,6 +170,18 @@ def _strip_md_inline(text: str) -> str:
     cleaned = text.replace("\\*", "*")
     cleaned = re.sub(r"\*{2}(.+?)\*{2}", r"\1", cleaned)
     cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
+    return cleaned.strip()
+
+
+def _clean_markdown_text(text: str, strip_italic: bool = False) -> str:
+    """Clean copied Markdown links, inline backticks, and emphasis markers without breaking code/math."""
+    cleaned = MD_LINK_RE.sub(r"\1", text)
+    cleaned = MD_INLINE_CODE_RE.sub(r"\1", cleaned)
+    cleaned = re.sub(r"\*{2}(.+?)\*{2}", r"\1", cleaned)
+    cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
+    if strip_italic:
+        cleaned = re.sub(r"\*(\([^)]+\))\*", r"\1", cleaned)
+        cleaned = re.sub(r"(?<!\w)\*([^\s*][^*]*?[^\s*])\*(?!\w)", r"\1", cleaned)
     return cleaned.strip()
 
 
@@ -759,9 +781,42 @@ def _parse_answer_cell_value(raw_cell: str) -> list[str]:
     return []
 
 
-def _parse_answer_table_rows(rows: list[list[str]], answers_map: dict[int, list[str]]) -> None:
-    """Parse (question_num, answer) pairs from table rows."""
+def _parse_answer_table_rows(
+    rows: list[list[str]],
+    answers_map: dict[int, list[str]],
+    explanations_map: Optional[dict[int, list[str]]] = None,
+) -> None:
+    """Parse (question_num, answer[, explanation]) entries from table rows."""
     for row in rows:
+        non_empty = [c.strip() for c in row if c and c.strip()]
+        if not non_empty:
+            continue
+        if all(TABLE_HEADER_CELL_RE.match(_strip_md_inline(c).replace("*", "").strip()) for c in non_empty):
+            continue
+
+        # Detect 3-column (or N-column) row with Explanation: | Câu | Đáp án | Giải thích |
+        if len(row) >= 3:
+            q0_cell = _strip_md_inline(row[0]).replace("*", "").strip()
+            q0_match = re.match(r"^(?:Câu\s*)?(\d+)\.?$", q0_cell, re.IGNORECASE)
+            if q0_match:
+                a0_norm = _parse_answer_cell_value(row[1])
+                if a0_norm:
+                    # Ensure col 2 + col 3 is NOT another alternating (question_num, answer) pair
+                    is_next_pair = False
+                    if len(row) >= 4:
+                        q2_cell = _strip_md_inline(row[2]).replace("*", "").strip()
+                        if re.match(r"^(?:Câu\s*)?\d+\.?$", q2_cell, re.IGNORECASE) and _parse_answer_cell_value(row[3]):
+                            is_next_pair = True
+                    if not is_next_pair:
+                        q_num = int(q0_match.group(1))
+                        answers_map[q_num] = a0_norm
+                        if explanations_map is not None:
+                            exp_raw = " | ".join(c.strip() for c in row[2:] if c and c.strip())
+                            exp_clean = _clean_markdown_text(exp_raw, strip_italic=True)
+                            if exp_clean and exp_clean not in ("-", "—", "–", "..."):
+                                explanations_map.setdefault(q_num, []).append(exp_clean)
+                        continue
+
         idx = 0
         while idx + 1 < len(row):
             q_cell = _strip_md_inline(row[idx]).replace("*", "").strip()
@@ -775,8 +830,12 @@ def _parse_answer_table_rows(rows: list[list[str]], answers_map: dict[int, list[
             idx += 2
 
 
-def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> None:
-    """Parse answers from plain-text, Markdown tables, or glued copy-pasted answer tables."""
+def _parse_answer_text_line(
+    line: str,
+    answers_map: dict[int, list[str]],
+    explanations_map: Optional[dict[int, list[str]]] = None,
+) -> None:
+    """Parse answers (and optional explanations) from plain-text, Markdown tables, or glued tables."""
     cleaned_line = _strip_md_inline(line)
     cleaned_line = re.sub(r"^[•\-\s]+", "", cleaned_line).strip()
     if not cleaned_line:
@@ -791,11 +850,17 @@ def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> Non
         # Skip Markdown table separator lines (e.g. "| --- | :---: | --- |")
         if all(re.match(r"^[:\-]+$", c) for c in non_empty):
             return
-        # Skip header-only rows (e.g. "| Câu | Đáp án | Câu | Đáp án |")
-        if all(re.match(r"^(?:Câu|Đáp\s*án|STT)$", c, re.IGNORECASE) for c in non_empty):
+        # Skip header-only rows (e.g. "| Câu | Đáp án | Giải thích |")
+        if all(TABLE_HEADER_CELL_RE.match(c) for c in non_empty):
             return
 
-        # First try self-contained cells like "1.D | 2.B | 3.A"
+        # First try 3-column row with explanation or alternating columns:
+        # Check if cells[0] is a bare question number (e.g. "| **1** | **C** | Giải thích... |")
+        if len(cells) >= 2 and re.match(r"^(?:Câu\s*)?\d+\.?$", cells[0], re.IGNORECASE):
+            _parse_answer_table_rows([cells], answers_map, explanations_map)
+            return
+
+        # Otherwise try self-contained cells like "1.D | 2.B | 3.A"
         matched_any = False
         for cell in non_empty:
             for q_str, ans_str in ANSWER_PAIR_TEXT_RE.findall(cell):
@@ -804,14 +869,28 @@ def _parse_answer_text_line(line: str, answers_map: dict[int, list[str]]) -> Non
                     answers_map[int(q_str)] = normalized
                     matched_any = True
         if not matched_any:
-            # Alternating columns: "| **1** | **c** | **6** | **d** | ..."
-            _parse_answer_table_rows([cells], answers_map)
+            _parse_answer_table_rows([cells], answers_map, explanations_map)
         return
 
     if "\t" in cleaned_line:
         cells = [c.strip() for c in cleaned_line.split("\t") if c.strip()]
         if len(cells) >= 2 and re.match(r"^(?:Câu\s*)?\d+\.?$", cells[0], re.IGNORECASE):
-            _parse_answer_table_rows([cells], answers_map)
+            _parse_answer_table_rows([cells], answers_map, explanations_map)
+            return
+
+    # Single-line answer with trailing explanation prose (e.g. "1. C — Website động là...", "Câu 1: A. Giải thích: ...")
+    ans_exp_match = ANSWER_LINE_WITH_EXP_RE.match(cleaned_line)
+    if ans_exp_match:
+        q_num = int(ans_exp_match.group(1))
+        ans_norm = normalize_answer_tokens(ans_exp_match.group(2))
+        exp_raw = (ans_exp_match.group(3) or ans_exp_match.group(4) or "").strip()
+        # Guard against multi-pair lines like "1. A, 2. B" where trailing text starts with another pair
+        if ans_norm and exp_raw and not re.match(r"^(?:Câu\s*)?\d+\s*[:\.\-\)]\s*[A-Fa-f]", exp_raw, re.IGNORECASE):
+            answers_map[q_num] = ans_norm
+            if explanations_map is not None:
+                exp_clean = _clean_markdown_text(exp_raw, strip_italic=True)
+                if exp_clean:
+                    explanations_map.setdefault(q_num, []).append(exp_clean)
             return
 
     matched_standard = False
@@ -1145,17 +1224,18 @@ def _match_question_start(
     return None
 
 
-def _parse_blocks(
+def _build_sections(
     blocks: list[tuple[str, object]],
     default_title: Optional[str] = None,
     custom_title: Optional[str] = None,
     join_soft_wraps: bool = False,
-) -> list[ParsedExam]:
-    """Parse sequential line/table blocks into one or more ParsedExam sections."""
+) -> tuple[list[_SectionBuffer], str, Optional[str]]:
+    """Parse sequential line/table/image blocks into structured _SectionBuffer items."""
     sections: list[_SectionBuffer] = []
     current: Optional[_SectionBuffer] = None
     fallback_title = (custom_title or default_title or "").strip() or "Đề thi tải lên"
     detected_h1_title: Optional[str] = None
+    in_inline_exp = False
 
     for kind, payload in blocks:
         if kind == "image":
@@ -1175,7 +1255,8 @@ def _parse_blocks(
                 continue
             if current.drafts:
                 current.zone = "answers"
-                _parse_answer_table_rows(rows, current.answers_map)  # type: ignore[arg-type]
+                in_inline_exp = False
+                _parse_answer_table_rows(rows, current.answers_map, current.explanations_map)  # type: ignore[arg-type]
             continue
 
         line_block: _LineBlock = payload  # type: ignore[assignment]
@@ -1195,6 +1276,7 @@ def _parse_blocks(
         if SECTION_HEADER_RE.match(cleaned_structural):
             current = _SectionBuffer(title=cleaned_structural)
             sections.append(current)
+            in_inline_exp = False
             continue
 
         # Inline answer & inline explanation directly under a question BEFORE section-level zones
@@ -1209,29 +1291,34 @@ def _parse_blocks(
                         inline_tokens = [lead_opt.group(1).upper()]
                 if inline_tokens:
                     current.drafts[-1].inline_answers.extend(inline_tokens)
+                    in_inline_exp = False
                     continue
 
             inline_exp_match = INLINE_EXPLANATION_RE.match(cleaned_structural)
             if inline_exp_match and current.drafts[-1].options:
-                exp_text = inline_exp_match.group(1).strip()
+                exp_text = _clean_markdown_text(inline_exp_match.group(1), strip_italic=True)
                 if exp_text:
                     current.explanations_map.setdefault(current.drafts[-1].q_num, []).append(exp_text)
+                    in_inline_exp = True
                 continue
 
         if EXPLANATION_HEADER_RE.match(cleaned_structural):
             if current is not None:
                 current.zone = "explanations"
                 current.current_exp_qnum = None
+                in_inline_exp = False
             continue
 
         if ANSWER_HEADER_RE.match(cleaned_structural):
             if current is not None:
                 current.zone = "answers"
+                in_inline_exp = False
             continue
 
         if current is not None and current.drafts and GLUED_ANSWER_TABLE_START_RE.match(cleaned_structural):
             current.zone = "answers"
-            _parse_answer_text_line(raw_line, current.answers_map)
+            in_inline_exp = False
+            _parse_answer_text_line(raw_line, current.answers_map, current.explanations_map)
             continue
 
         # Handle explanation lines
@@ -1239,16 +1326,19 @@ def _parse_blocks(
             exp_match = EXPLANATION_ITEM_RE.match(cleaned_structural)
             if exp_match:
                 q_num = int(exp_match.group(1))
-                note = exp_match.group(2).strip()
+                note = _clean_markdown_text(exp_match.group(2), strip_italic=True)
                 current.current_exp_qnum = q_num
-                current.explanations_map.setdefault(q_num, []).append(note)
+                if note:
+                    current.explanations_map.setdefault(q_num, []).append(note)
             elif current.current_exp_qnum is not None:
-                current.explanations_map[current.current_exp_qnum].append(cleaned_structural)
+                note_cont = _clean_markdown_text(cleaned_structural, strip_italic=True)
+                if note_cont:
+                    current.explanations_map[current.current_exp_qnum].append(note_cont)
             continue
 
         # Handle answer-key text lines
         if current is not None and current.zone == "answers":
-            _parse_answer_text_line(raw_line, current.answers_map)
+            _parse_answer_text_line(raw_line, current.answers_map, current.explanations_map)
             continue
 
         # Check for new question start (supports **Câu 1.**, ### Câu 1., 1. ...)
@@ -1264,9 +1354,10 @@ def _parse_blocks(
                 current = _SectionBuffer(title=initial_title, zone="questions")
                 sections.append(current)
             current.zone = "questions"
+            in_inline_exp = False
             draft = _DraftQuestion(q_num=q_num)
             if q_first_line:
-                draft.content_lines.append(q_first_line)
+                draft.content_lines.append(_clean_markdown_text(q_first_line))
             current.drafts.append(draft)
             continue
 
@@ -1278,7 +1369,7 @@ def _parse_blocks(
                         detected_h1_title = cleaned_structural
                 elif detected_h1_title is None and len(heading_match.group(1)) <= 3:
                     detected_h1_title = cleaned_structural
-            # Never append group headings onto a preceding question's last option
+            in_inline_exp = False
             continue
 
         if current is None:
@@ -1292,10 +1383,16 @@ def _parse_blocks(
         # Inside "questions" zone
         if current.drafts:
             active_draft = current.drafts[-1]
+            if in_inline_exp:
+                cont_exp = _clean_markdown_text(stripped, strip_italic=True)
+                if cont_exp:
+                    current.explanations_map.setdefault(active_draft.q_num, []).append(cont_exp)
+                continue
+
             option_pairs = _parse_option_segments(line_block)
             if option_pairs:
                 for opt_key, opt_text, has_star, has_bullet_star, style_flags in option_pairs:
-                    active_draft.options[opt_key] = opt_text
+                    active_draft.options[opt_key] = _clean_markdown_text(opt_text)
                     active_draft.option_styles[opt_key] = style_flags
                     active_draft.last_option_key = opt_key
                     if has_star and opt_key not in active_draft.star_answers:
@@ -1306,7 +1403,7 @@ def _parse_blocks(
                 # Continuation line of an option
                 last_key = active_draft.last_option_key
                 sep = " " if join_soft_wraps else "\n"
-                active_draft.options[last_key] += f"{sep}{stripped}"
+                active_draft.options[last_key] += f"{sep}{_clean_markdown_text(stripped)}"
                 cont_flags = _collect_span_flags(
                     line_block,
                     seg_start=0,
@@ -1315,12 +1412,33 @@ def _parse_blocks(
                 )
                 _merge_flags(active_draft.option_styles[last_key], cont_flags)
             else:
-                # Preserve indentation for multi-line code snippets; join soft-wrapped PDF prose lines
+                # Preserve indentation for multi-line code snippets; clean Markdown links/backticks on URLs
+                cleaned_content_line = (
+                    _clean_markdown_text(stripped)
+                    if (MD_LINK_RE.search(stripped) or (stripped.startswith("`") and stripped.endswith("`")))
+                    else raw_line.rstrip()
+                )
                 if join_soft_wraps and active_draft.content_lines:
-                    active_draft.content_lines[-1] = f"{active_draft.content_lines[-1]} {stripped}".strip()
+                    active_draft.content_lines[-1] = f"{active_draft.content_lines[-1]} {cleaned_content_line.strip()}".strip()
                 else:
-                    active_draft.content_lines.append(raw_line.rstrip())
+                    active_draft.content_lines.append(cleaned_content_line)
 
+    return sections, fallback_title, detected_h1_title
+
+
+def _parse_blocks(
+    blocks: list[tuple[str, object]],
+    default_title: Optional[str] = None,
+    custom_title: Optional[str] = None,
+    join_soft_wraps: bool = False,
+) -> list[ParsedExam]:
+    """Parse sequential line/table blocks into one or more ParsedExam sections."""
+    sections, fallback_title, detected_h1_title = _build_sections(
+        blocks,
+        default_title=default_title,
+        custom_title=custom_title,
+        join_soft_wraps=join_soft_wraps,
+    )
     parsed_exams = [_finalize_section(sec) for sec in sections]
     if len(parsed_exams) == 1:
         if custom_title and custom_title.strip():
@@ -1337,162 +1455,12 @@ def _parse_blocks_preview(
     join_soft_wraps: bool = False,
 ) -> list[ParsedPreviewExam]:
     """Parse blocks into preview exam sections keeping questions flagged with needs_review."""
-    # Reuse the exact same section-building pipeline by capturing finalized sections
-    sections: list[_SectionBuffer] = []
-    current: Optional[_SectionBuffer] = None
-    fallback_title = (custom_title or default_title or "").strip() or "Đề thi tải lên"
-    detected_h1_title: Optional[str] = None
-
-    for kind, payload in blocks:
-        if kind == "image":
-            if (
-                current is not None
-                and current.zone == "questions"
-                and current.drafts
-                and current.drafts[-1].image_data is None
-            ):
-                current.drafts[-1].image_data = str(payload)
-            continue
-
-        if kind == "table":
-            rows = payload  # type: ignore[assignment]
-            if current is None:
-                continue
-            if current.drafts:
-                current.zone = "answers"
-                _parse_answer_table_rows(rows, current.answers_map)  # type: ignore[arg-type]
-            continue
-
-        line_block: _LineBlock = payload  # type: ignore[assignment]
-        raw_line = line_block.text
-        stripped = raw_line.strip()
-        if not stripped:
-            continue
-        if MD_SEPARATOR_RE.match(stripped) or RULE_NOTE_RE.match(stripped):
-            continue
-
-        heading_match = MD_HEADING_RE.match(stripped)
-        cleaned_structural = _strip_md_inline(heading_match.group(2) if heading_match else stripped)
-
-        if SECTION_HEADER_RE.match(cleaned_structural):
-            current = _SectionBuffer(title=cleaned_structural)
-            sections.append(current)
-            continue
-
-        if current is not None and current.zone == "questions" and current.drafts:
-            inline_match = INLINE_ANSWER_RE.match(cleaned_structural)
-            if inline_match:
-                raw_inline = inline_match.group(1).strip()
-                inline_tokens = normalize_answer_tokens(raw_inline)
-                if not inline_tokens:
-                    lead_opt = re.match(r"^([A-Fa-f])(?:\s*[\.\)\:\-\(]|\s|$)", raw_inline)
-                    if lead_opt:
-                        inline_tokens = [lead_opt.group(1).upper()]
-                if inline_tokens:
-                    current.drafts[-1].inline_answers.extend(inline_tokens)
-                    continue
-
-            inline_exp_match = INLINE_EXPLANATION_RE.match(cleaned_structural)
-            if inline_exp_match and current.drafts[-1].options:
-                exp_text = inline_exp_match.group(1).strip()
-                if exp_text:
-                    current.explanations_map.setdefault(current.drafts[-1].q_num, []).append(exp_text)
-                continue
-
-        if EXPLANATION_HEADER_RE.match(cleaned_structural):
-            if current is not None:
-                current.zone = "explanations"
-                current.current_exp_qnum = None
-            continue
-
-        if ANSWER_HEADER_RE.match(cleaned_structural):
-            if current is not None:
-                current.zone = "answers"
-            continue
-
-        if current is not None and current.drafts and GLUED_ANSWER_TABLE_START_RE.match(cleaned_structural):
-            current.zone = "answers"
-            _parse_answer_text_line(raw_line, current.answers_map)
-            continue
-
-        if current is not None and current.zone == "explanations":
-            exp_match = EXPLANATION_ITEM_RE.match(cleaned_structural)
-            if exp_match:
-                q_num = int(exp_match.group(1))
-                note = exp_match.group(2).strip()
-                current.current_exp_qnum = q_num
-                current.explanations_map.setdefault(q_num, []).append(note)
-            elif current.current_exp_qnum is not None:
-                current.explanations_map[current.current_exp_qnum].append(cleaned_structural)
-            continue
-
-        if current is not None and current.zone == "answers":
-            _parse_answer_text_line(raw_line, current.answers_map)
-            continue
-
-        q_start = _match_question_start(cleaned_structural, current)
-        if q_start is not None:
-            q_num, q_first_line = q_start
-            if current is None:
-                initial_title = (
-                    custom_title.strip()
-                    if custom_title and custom_title.strip()
-                    else (detected_h1_title or fallback_title)
-                )
-                current = _SectionBuffer(title=initial_title, zone="questions")
-                sections.append(current)
-            current.zone = "questions"
-            draft = _DraftQuestion(q_num=q_num)
-            if q_first_line:
-                draft.content_lines.append(q_first_line)
-            current.drafts.append(draft)
-            continue
-
-        if heading_match:
-            if current is None:
-                if heading_match.group(1) == "#":
-                    if detected_h1_title is None:
-                        detected_h1_title = cleaned_structural
-                elif detected_h1_title is None and len(heading_match.group(1)) <= 3:
-                    detected_h1_title = cleaned_structural
-            continue
-
-        if current is None:
-            continue
-
-        if current.zone == "description":
-            current.description_lines.append(stripped)
-            continue
-
-        if current.drafts:
-            active_draft = current.drafts[-1]
-            option_pairs = _parse_option_segments(line_block)
-            if option_pairs:
-                for opt_key, opt_text, has_star, has_bullet_star, style_flags in option_pairs:
-                    active_draft.options[opt_key] = opt_text
-                    active_draft.option_styles[opt_key] = style_flags
-                    active_draft.last_option_key = opt_key
-                    if has_star and opt_key not in active_draft.star_answers:
-                        active_draft.star_answers.append(opt_key)
-                    if has_bullet_star and opt_key not in active_draft.bullet_star_answers:
-                        active_draft.bullet_star_answers.append(opt_key)
-            elif active_draft.options and active_draft.last_option_key:
-                last_key = active_draft.last_option_key
-                sep = " " if join_soft_wraps else "\n"
-                active_draft.options[last_key] += f"{sep}{stripped}"
-                cont_flags = _collect_span_flags(
-                    line_block,
-                    seg_start=0,
-                    seg_end=len(raw_line),
-                    content_start=0,
-                )
-                _merge_flags(active_draft.option_styles[last_key], cont_flags)
-            else:
-                if join_soft_wraps and active_draft.content_lines:
-                    active_draft.content_lines[-1] = f"{active_draft.content_lines[-1]} {stripped}".strip()
-                else:
-                    active_draft.content_lines.append(raw_line.rstrip())
-
+    sections, fallback_title, detected_h1_title = _build_sections(
+        blocks,
+        default_title=default_title,
+        custom_title=custom_title,
+        join_soft_wraps=join_soft_wraps,
+    )
     preview_exams = [_finalize_section_for_preview(sec) for sec in sections]
     if len(preview_exams) == 1:
         if custom_title and custom_title.strip():

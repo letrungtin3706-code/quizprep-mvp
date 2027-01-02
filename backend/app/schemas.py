@@ -241,6 +241,45 @@ class ParsePreviewResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     total_questions: int = 0
     review_count: int = 0
+    used_ai: bool = False
+
+
+class AiFixQuestionInput(BaseModel):
+    """Single broken/incomplete question sent to Surgical AI repair."""
+
+    index: int = Field(ge=0)
+    content: str
+    options: dict[str, str] = Field(default_factory=dict)
+    correct_answers: list[str] = Field(default_factory=list)
+    explanation: Optional[str] = None
+    warning_reason: Optional[str] = None
+
+
+class AiFixQuestionsRequest(BaseModel):
+    """Request payload for POST /api/exams/ai-fix-questions (Surgical AI)."""
+
+    questions: list[AiFixQuestionInput] = Field(min_length=1, max_length=40)
+    raw_context: Optional[str] = None
+
+
+class AiFixQuestionOutput(BaseModel):
+    """Repaired question returned by Surgical AI."""
+
+    index: int
+    content: str
+    options: dict[str, str] = Field(default_factory=dict)
+    question_type: Literal["single", "multiple"] = "single"
+    correct_answers: list[str] = Field(default_factory=list)
+    explanation: Optional[str] = None
+    needs_review: bool = False
+    warning_reason: Optional[str] = None
+
+
+class AiFixQuestionsResponse(BaseModel):
+    """Response payload for POST /api/exams/ai-fix-questions."""
+
+    fixed_questions: list[AiFixQuestionOutput] = Field(default_factory=list)
+    cached: bool = False
 
 
 class FromPreviewQuestionInput(BaseModel):
